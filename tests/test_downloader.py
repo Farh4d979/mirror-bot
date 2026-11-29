@@ -470,7 +470,7 @@ def test_gallery_uses_gallery_dl(tmp_path, monkeypatch):
         lambda executable, module=None: ["gallery-dl"],
     )
 
-    def fake_run_tool(command, dest, progress, *, label, on_line=None):
+    def fake_run_tool(command, dest, progress, *, label, on_line=None, heartbeat=False):
         captured["command"] = command
         captured["label"] = label
         (dest / "image.jpg").write_bytes(b"x" * 10)
@@ -515,9 +515,10 @@ def test_mega_uses_megadl(tmp_path, monkeypatch):
         lambda executable, module=None: ["megadl"],
     )
 
-    def fake_run_tool(command, dest, progress, *, label, on_line=None):
+    def fake_run_tool(command, dest, progress, *, label, on_line=None, heartbeat=False):
         captured["command"] = command
         captured["label"] = label
+        captured["heartbeat"] = heartbeat
         (dest / "file.bin").write_bytes(b"x" * 10)
         if on_line:
             on_line("file.bin")
@@ -531,6 +532,7 @@ def test_mega_uses_megadl(tmp_path, monkeypatch):
 
     assert result.path.name == "file.bin"
     assert captured["label"] == "megadl"
+    assert captured["heartbeat"] is True
     command = captured["command"]
     assert "--path" in command
     assert str(tmp_path) in command
@@ -548,7 +550,7 @@ def test_mega_uses_megatools_dl_when_megadl_is_missing(tmp_path, monkeypatch):
         lambda name: "C:/tools/megatools.exe" if name == "megatools" else None,
     )
 
-    def fake_run_tool(command, dest, progress, *, label, on_line=None):
+    def fake_run_tool(command, dest, progress, *, label, on_line=None, heartbeat=False):
         captured["command"] = command
         (dest / "file.bin").write_bytes(b"x" * 10)
 
@@ -654,3 +656,27 @@ def test_run_tool_cancels_while_tool_is_silent(tmp_path, monkeypatch):
             lambda percent, detail: None,
             label="silent-tool",
         )
+
+
+def test_run_tool_reports_downloaded_size_while_silent(tmp_path, monkeypatch):
+    monkeypatch.setattr("mirror.downloader.TOOL_POLL_SECONDS", 0.05)
+    monkeypatch.setattr("mirror.downloader.HEARTBEAT_SECONDS", 0.05)
+    downloader = Downloader(make_settings(tmp_path), CancelToken())
+    updates = []
+    code = (
+        "import pathlib, time\n"
+        "path = pathlib.Path('payload.bin')\n"
+        "for size in (1024, 4096, 16384):\n"
+        "    path.write_bytes(b'x' * size)\n"
+        "    time.sleep(0.2)\n"
+    )
+
+    downloader._run_tool(
+        [sys.executable, "-c", code],
+        tmp_path,
+        lambda percent, detail: updates.append(detail),
+        label="silent-tool",
+        heartbeat=True,
+    )
+
+    assert any("Downloaded" in detail and "so far" in detail for detail in updates)

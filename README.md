@@ -27,7 +27,7 @@ Telegram link / replied file
 - Special handling for Google Drive single files, Dropbox, Pixeldrain links, Gofile share links, MediaFire-style buttons, and GitHub releases.
 - Video sites through yt-dlp (YouTube, Vimeo, TikTok, X/Twitter, Reddit, etc.).
 - Image galleries through gallery-dl (Pixiv, Danbooru, Gelbooru, Imgur albums, DeviantArt, Flickr, ArtStation, Tumblr, Reddit image posts, and many more).
-- Public MEGA file and folder links through megatools (`megadl`).
+- Public MEGA file and folder links through megatools (`megadl`). The progress card shows the bytes written so far, even though megadl's own progress output is disabled.
 - Android partition dumps: `/gf <link> -dump boot,vendor` downloads an OTA zip, fastboot ROM, or `.7z`/`.rar` archive, extracts only the requested images from `payload.bin` or `super.img`, and uploads each image separately.
 - Maximum compression: `/compress-gf <link>` and `/compress-px <link>` repack the download (or the requested `-dump` partitions) into one 7-Zip archive with LZMA2, report its SHA-256, and upload the archive.
 - Magnet links and `.torrent` files through aria2c (DHT enabled, seeding disabled).

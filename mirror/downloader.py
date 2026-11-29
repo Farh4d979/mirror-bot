@@ -35,6 +35,7 @@ from .utils import (
     filename_from_url,
     format_progress,
     human_size,
+    human_speed,
     parse_aria_size,
     sanitize_filename,
     SpeedMeter,
@@ -55,6 +56,9 @@ RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
 
 # How often a long-running helper tool is checked for /cancel and JOB_TIMEOUT.
 TOOL_POLL_SECONDS = 2.0
+
+# How often silent downloads report the number of bytes written to disk.
+HEARTBEAT_SECONDS = 5.0
 
 # aria2 1.37 (the version shipped on GitHub's Ubuntu runners) does not support
 # --retry-on-http-error, so a 429 has to be retried by this outer loop.
@@ -649,9 +653,16 @@ class Downloader:
         ]
 
         def on_line(line: str) -> None:
-            progress(None, f"Downloaded {line}"[:200])
+            progress(None, f"Finished {line}"[:200])
 
-        self._run_tool(args, dest, progress, label="megadl", on_line=on_line)
+        self._run_tool(
+            args,
+            dest,
+            progress,
+            label="megadl",
+            on_line=on_line,
+            heartbeat=True,
+        )
         result = self._collect(dest)
         if exceeds_limit(result.size, self.max_size):
             raise FileTooLarge(
@@ -668,6 +679,7 @@ class Downloader:
         *,
         label: str,
         on_line: Optional[Callable[[str], None]] = None,
+        heartbeat: bool = False,
     ) -> None:
         logger.info("Starting %s", label)
         try:
@@ -702,6 +714,33 @@ class Downloader:
         watcher = threading.Thread(target=watchdog, daemon=True)
         watcher.start()
 
+        heartbeat_thread: Optional[threading.Thread] = None
+        if heartbeat:
+
+            def report_size() -> None:
+                # megadl --no-progress only prints a file name after that file
+                # finishes, so a single large file would leave the card frozen
+                # for the whole transfer. Watch the directory instead.
+                last_size = _tree_size(dest)
+                last_time = time.monotonic()
+                while not stop.wait(HEARTBEAT_SECONDS):
+                    size = _tree_size(dest)
+                    if size == last_size:
+                        continue
+                    now = time.monotonic()
+                    if size > last_size:
+                        speed = (size - last_size) / max(0.001, now - last_time)
+                        detail = f"Downloaded {human_size(size)} so far"
+                        rate = human_speed(speed)
+                        if rate:
+                            detail += f" ({rate})"
+                        progress(None, detail[:200])
+                    last_size = size
+                    last_time = now
+
+            heartbeat_thread = threading.Thread(target=report_size, daemon=True)
+            heartbeat_thread.start()
+
         tail: deque[str] = deque(maxlen=25)
         try:
             assert process.stdout is not None
@@ -723,6 +762,8 @@ class Downloader:
         finally:
             stop.set()
             watcher.join(timeout=5)
+            if heartbeat_thread:
+                heartbeat_thread.join(timeout=5)
             if process.poll() is None:
                 _terminate(process)
 
@@ -836,6 +877,22 @@ def _tool_command(executable: str, module: Optional[str] = None) -> Optional[lis
         except (ImportError, ValueError):
             pass
     return None
+
+
+def _tree_size(path: Path) -> int:
+    """Total size of the files under a download directory, ignoring races."""
+    total = 0
+    try:
+        entries = path.rglob("*")
+        for entry in entries:
+            try:
+                if entry.is_file():
+                    total += entry.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return total
 
 
 def _terminate(process: subprocess.Popen) -> None:
