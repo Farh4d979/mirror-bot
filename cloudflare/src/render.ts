@@ -130,7 +130,8 @@ export function renderStart(botUsername = ""): string {
     + "<b>Inline mode</b>\n"
     + `Type <code>${htmlEscape(inlineHandle)} /gf &lt;link&gt;</code> in any chat. `
     + "The bot posts an inline card there and updates it with progress and the "
-    + "final link. Inline mode only accepts direct links, not replied files. "
+    + "final link. Inline mode only accepts direct links, not replied files or "
+    + "<code>/tg</code> uploads. "
     + "Telegram caps inline queries at 256 characters; for long links with "
     + "<code>-dump</code>, send the command as a normal message in the private "
     + "chat.\n\n"

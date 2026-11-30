@@ -1180,19 +1180,20 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "<b>Mirror bot</b>\n\n"
         "Send me a link or a magnet link. "
         + (
-            "A GitHub Actions worker downloads it and uploads it to Gofile or "
-            "Pixeldrain, then replies with the public link. This PC only handles "
-            "Telegram commands.\n\n"
+            "A GitHub Actions worker downloads it and uploads it to Gofile, "
+            "Pixeldrain, or this chat, then replies with the result. This PC only "
+            "handles Telegram commands.\n\n"
             if settings.remote_jobs
-            else "I download it and upload it to Gofile or Pixeldrain, then reply "
-            "with the public link.\n\n"
+            else "I download it and upload it to Gofile, Pixeldrain, or this chat, "
+            "then reply with the result.\n\n"
         )
         + (
             f"<b>Inline mode</b>\n"
             f"Type <code>@{context.bot.username} /gf &lt;link&gt;</code> in any "
             "chat. The bot posts an inline card there and updates it with "
             "progress and the final link. Inline mode only accepts direct "
-            "links. Telegram caps inline queries at 256 characters; for long "
+            "links, not replied files or <code>/tg</code> uploads. Telegram caps "
+            "inline queries at 256 characters; for long "
             "links with <code>-dump</code>, send the command as a normal "
             "message in the private chat.\n\n"
             if context.bot.username
