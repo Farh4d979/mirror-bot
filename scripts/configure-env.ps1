@@ -3,15 +3,18 @@
 # Run from PowerShell in the project directory:
 #   powershell -ExecutionPolicy Bypass -File scripts\configure-env.ps1
 #
-# The bot token is read as a hidden prompt. The file is .env, which is
-# gitignored. Re-run this script whenever you rotate the token or add owners.
+# The bot token and the optional Kurigram/MTProto API hash are read as hidden
+# prompts. The file is .env, which is gitignored. Re-run this script whenever
+# you rotate the token or add owners. Use -SkipMtproto for a non-interactive
+# run that only sets the bot token and allowed IDs.
 
 param(
     [string]$EnvFile,
     [string]$Token,
     [string]$AllowedUserIds,
     [string]$TelegramApiId,
-    [string]$TelegramApiHash
+    [string]$TelegramApiHash,
+    [switch]$SkipMtproto
 )
 
 $ErrorActionPreference = "Stop"
@@ -92,7 +95,8 @@ if ($AllowedUserIds) {
     $AllowedUserIds = $ids -join ","
 }
 
-if (-not $PSBoundParameters.ContainsKey("TelegramApiId") -and
+if (-not $SkipMtproto -and
+    -not $PSBoundParameters.ContainsKey("TelegramApiId") -and
     -not $PSBoundParameters.ContainsKey("TelegramApiHash")) {
     Write-Host ""
     Write-Host "Optional: Kurigram/MTProto credentials raise Telegram transfers to 2 GB." -ForegroundColor Cyan

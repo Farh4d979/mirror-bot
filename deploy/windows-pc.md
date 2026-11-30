@@ -280,10 +280,15 @@ or `.rar` ROMs, check that 7-Zip is installed at
 `C:\Program Files\7-Zip\7z.exe` (or set `SEVEN_ZIP_PATH`). The bot adds
 `tools\` to PATH when started through `run-local.cmd`.
 
-**`/compress-gf` or `/compress-px` fails** — compression uses the same 7-Zip
+**`/compress-gf`, `/compress-px`, or `/compress-tg` fails** — compression uses the same 7-Zip
 install as `-dump`. Check `C:\Program Files\7-Zip\7z.exe` or set
 `SEVEN_ZIP_PATH`. Building the archive needs free disk space roughly the size of
 the source, and the archive is uploaded only after its SHA-256 is computed.
+
+**Telegram says the Bot API cannot download or upload the file** — Telegram
+limits Bot API transfers to 20 MB down and 50 MB up. Add `TELEGRAM_API_ID` and
+`TELEGRAM_API_HASH` from <https://my.telegram.org> to `.env` (and to the
+repository secrets for Actions jobs) to raise both to 2 GB over MTProto.
 
 **Bot stops when the PC sleeps** — use `/handoff` first, disable sleep while
 plugged in, or accept the downtime. There is no automatic wake-up.
