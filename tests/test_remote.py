@@ -200,6 +200,8 @@ def test_manager_reloads_tracked_jobs(tmp_path):
         dispatch=lambda *args, **kwargs: (7, "https://example/7"),
     )
     job = make_job()
+    job.telegram_chat_id = -100123
+    job.telegram_message_id = 7
     manager.dispatch(job, message_id=5)
 
     reloaded = remote.RemoteJobManager(
@@ -213,6 +215,8 @@ def test_manager_reloads_tracked_jobs(tmp_path):
     assert record is not None
     assert record.run_id == 7
     assert record.message_id == 5
+    assert record.job.telegram_chat_id == -100123
+    assert record.job.telegram_message_id == 7
     assert reloaded.active_for(1) == [record.job]
     assert not reloaded.active_for(2)
 

@@ -204,6 +204,16 @@ class RemoteJobManager:
                     host=str(item.get("host") or "gofile"),
                     user_name=str(item.get("user_name") or ""),
                     source_kind=str(item.get("source_kind") or "url"),
+                    telegram_chat_id=(
+                        int(item["telegram_chat_id"])
+                        if item.get("telegram_chat_id") is not None
+                        else None
+                    ),
+                    telegram_message_id=(
+                        int(item["telegram_message_id"])
+                        if item.get("telegram_message_id") is not None
+                        else None
+                    ),
                     dump_partitions=tuple(item.get("dump_partitions") or ()),
                     compress=bool(item.get("compress")),
                     status="running",
