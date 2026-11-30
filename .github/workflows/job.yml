@@ -35,6 +35,8 @@ jobs:
       REMOTE_JOB_KEY: ${{ secrets.REMOTE_JOB_KEY }}
       GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
       PIXELDRAIN_API_KEY: ${{ secrets.PIXELDRAIN_API_KEY }}
+      TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+      TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
       REMOTE_PAYLOAD: ${{ github.event.inputs.payload }}
       REMOTE_JOB_ID: ${{ github.event.inputs.job_id }}
       GOFILE_WT_SALT: ${{ vars.GOFILE_WT_SALT || '12af056dacea0b' }}

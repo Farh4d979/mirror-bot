@@ -24,6 +24,22 @@ def test_load_settings_zero_means_unlimited(monkeypatch):
     assert settings.max_file_size == 0
 
 
+def test_load_settings_reads_mtproto_credentials(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    monkeypatch.setenv("TELEGRAM_API_ID", "123456")
+    monkeypatch.setenv("TELEGRAM_API_HASH", "abcdef")
+    settings = load_settings()
+    assert settings.telegram_api_id == 123456
+    assert settings.telegram_api_hash == "abcdef"
+
+
+def test_load_settings_ignores_bad_mtproto_api_id(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    monkeypatch.setenv("TELEGRAM_API_ID", "not-a-number")
+    settings = load_settings()
+    assert settings.telegram_api_id is None
+
+
 def test_load_settings_falls_back_on_bad_values(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
     monkeypatch.setenv("MAX_CONCURRENT_JOBS", "0")

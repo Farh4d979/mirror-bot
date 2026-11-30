@@ -46,6 +46,8 @@ class Job:
     source_kind: str = "url"  # url | torrent_file | telegram_file
     local_path: Optional[Path] = None
     telegram_file_id: Optional[str] = None
+    telegram_chat_id: Optional[int] = None
+    telegram_message_id: Optional[int] = None
     inline_message_id: Optional[str] = None
     status: str = "queued"
     stage: str = "queued"
@@ -80,6 +82,8 @@ class Job:
                 "user_name": self.user_name,
                 "chat_id": self.chat_id,
                 "inline_message_id": self.inline_message_id,
+                "telegram_chat_id": self.telegram_chat_id,
+                "telegram_message_id": self.telegram_message_id,
                 "source": self.source,
                 "host": self.host,
                 "status": self.status,
@@ -290,7 +294,7 @@ class JobManager:
                 total_size = file_size
                 job.update(file_name=file_path.name, file_size=file_size, extras=extras)
 
-            uploader = get_uploader(job.host, self.settings)
+            uploader = get_uploader(job.host, self.settings, chat_id=job.chat_id)
             usable, reason = uploader.available()
             if not usable:
                 raise UploaderUnavailable(reason)
@@ -406,6 +410,8 @@ def new_job(
     source_kind: str = "url",
     local_path: Optional[Path] = None,
     telegram_file_id: Optional[str] = None,
+    telegram_chat_id: Optional[int] = None,
+    telegram_message_id: Optional[int] = None,
     inline_message_id: Optional[str] = None,
     dump_partitions: Sequence[str] = (),
     compress: bool = False,
@@ -420,6 +426,8 @@ def new_job(
         source_kind=source_kind,
         local_path=local_path,
         telegram_file_id=telegram_file_id,
+        telegram_chat_id=telegram_chat_id,
+        telegram_message_id=telegram_message_id,
         inline_message_id=inline_message_id,
         dump_partitions=tuple(dump_partitions),
         compress=compress,

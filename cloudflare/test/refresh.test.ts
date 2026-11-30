@@ -160,6 +160,8 @@ function deps(
       ytdlpFormat: "bv*+ba/b",
       gofileToken: "",
       pixeldrainApiKey: "",
+      telegramApiId: 0,
+      telegramApiHash: "",
       botUsername: "testbot",
     },
     store,

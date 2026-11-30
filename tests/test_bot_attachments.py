@@ -120,13 +120,15 @@ class FakeCommandMessage:
         return status
 
 
-def make_context(tmp_path, args=None):
-    settings = Settings(
-        telegram_token="token",
-        allowed_user_ids=frozenset({1}),
-        download_dir=tmp_path,
-        max_file_size=0,
-    )
+def make_context(tmp_path, args=None, **settings_overrides):
+    values = {
+        "telegram_token": "token",
+        "allowed_user_ids": frozenset({1}),
+        "download_dir": tmp_path,
+        "max_file_size": 0,
+    }
+    values.update(settings_overrides)
+    settings = Settings(**values)
     return SimpleNamespace(
         application=SimpleNamespace(bot_data={"settings": settings}),
         args=list(args or []),
@@ -223,6 +225,41 @@ def test_gf_reply_to_large_attachment_is_rejected(tmp_path, monkeypatch):
 
     assert not submitted
     assert "20 MB" in command.replies[0]
+
+
+def test_tg_reply_to_large_attachment_uses_mtproto(tmp_path, monkeypatch):
+    replied = FakeAttachmentMessage(
+        FakeDocument("big.bin", b"", size=21 * 1024 * 1024)
+    )
+    replied.chat_id = -100123
+    replied.message_id = 7
+    command = FakeCommandMessage(replied)
+    update = make_command_update(command)
+    context = make_context(
+        tmp_path,
+        telegram_api_id=123,
+        telegram_api_hash="hash",
+    )
+    submitted = {}
+
+    async def fake_submit(update, context, **kwargs):
+        submitted.update(kwargs)
+
+    def fake_download(**kwargs):
+        destination = kwargs["destination"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"downloaded")
+        return destination
+
+    monkeypatch.setattr(bot, "_submit_job", fake_submit)
+    monkeypatch.setattr(bot.telegram_mtproto, "download_message", fake_download)
+    asyncio.run(bot._cmd_link(update, context, command="tg", host="telegram"))
+
+    assert submitted["host"] == "telegram"
+    assert submitted["source_kind"] == "telegram_file"
+    assert submitted["telegram_chat_id"] == -100123
+    assert submitted["telegram_message_id"] == 7
+    assert submitted["local_path"].read_bytes() == b"downloaded"
 
 
 def test_gf_reply_to_file_submits_telegram_file(tmp_path, monkeypatch):

@@ -104,6 +104,11 @@ Assert-FernetKey $remoteKey
 $allowedIds = Get-EnvValue $lines "ALLOWED_USER_IDS"
 $gofileToken = Get-EnvValue $lines "GOFILE_TOKEN"
 $pixeldrainKey = Get-EnvValue $lines "PIXELDRAIN_API_KEY"
+$telegramApiId = Get-EnvValue $lines "TELEGRAM_API_ID"
+$telegramApiHash = Get-EnvValue $lines "TELEGRAM_API_HASH"
+if ($telegramApiId -xor $telegramApiHash) {
+    throw "Set both TELEGRAM_API_ID and TELEGRAM_API_HASH in $EnvFile, or leave both empty."
+}
 
 $webhookSecret = Get-EnvValue $lines "TELEGRAM_WEBHOOK_SECRET"
 if ($webhookSecret -notmatch '^[A-Za-z0-9_-]{16,256}$') {
@@ -193,6 +198,8 @@ try {
         if ($allowedIds) { $secretLines.Add("ALLOWED_USER_IDS=$allowedIds") }
         if ($gofileToken) { $secretLines.Add("GOFILE_TOKEN=$gofileToken") }
         if ($pixeldrainKey) { $secretLines.Add("PIXELDRAIN_API_KEY=$pixeldrainKey") }
+        if ($telegramApiId) { $secretLines.Add("TELEGRAM_API_ID=$telegramApiId") }
+        if ($telegramApiHash) { $secretLines.Add("TELEGRAM_API_HASH=$telegramApiHash") }
         $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false
         [System.IO.File]::WriteAllLines($DevVars, $secretLines, $utf8)
         Write-Host "Uploading Worker secrets..." -ForegroundColor Cyan

@@ -62,6 +62,8 @@ class Settings:
     state_file: Path = Path(".state/telegram.json")
     gofile_token: str | None = None
     pixeldrain_api_key: str | None = None
+    telegram_api_id: int | None = None
+    telegram_api_hash: str | None = None
     cookies_file: Path | None = None
     multi_file_mode: str = "largest"
     ytdlp_format: str = "bv*+ba/b"
@@ -91,6 +93,9 @@ def load_settings() -> Settings:
         os.getenv("REMOTE_STATE_FILE", ".state/remote-jobs.json")
     ).expanduser()
     local_mode = _env_bool("LOCAL_MODE", False)
+    raw_api_id = os.getenv("TELEGRAM_API_ID", "").strip()
+    telegram_api_id = int(raw_api_id) if raw_api_id.isdigit() else None
+    telegram_api_hash = os.getenv("TELEGRAM_API_HASH", "").strip() or None
 
     return Settings(
         telegram_token=token,
@@ -111,6 +116,8 @@ def load_settings() -> Settings:
         state_file=state_file,
         gofile_token=os.getenv("GOFILE_TOKEN", "").strip() or None,
         pixeldrain_api_key=os.getenv("PIXELDRAIN_API_KEY", "").strip() or None,
+        telegram_api_id=telegram_api_id,
+        telegram_api_hash=telegram_api_hash,
         cookies_file=Path(cookies).expanduser() if cookies else None,
         multi_file_mode=multi_file_mode,
         ytdlp_format=os.getenv("YTDLP_FORMAT", "bv*+ba/b").strip() or "bv*+ba/b",

@@ -5,6 +5,7 @@ import pytest
 from mirror import remote, worker
 from mirror.config import Settings
 from mirror.dumper import normalize_partitions
+from mirror.errors import DownloadError
 from mirror.jobs import new_job
 from mirror.uploaders.base import UploadResult
 
@@ -43,6 +44,8 @@ def test_job_from_payload_rebuilds_a_telegram_job():
         file_id="telegram-file",
         file_name="../../ota.zip",
         file_size=1234,
+        telegram_chat_id=-100123,
+        telegram_message_id=7,
         dump_partitions=["boot", "vendor"],
         compress=True,
         user_name="<script>",
@@ -56,6 +59,8 @@ def test_job_from_payload_rebuilds_a_telegram_job():
     assert job.chat_id == 2
     assert job.source_kind == "telegram_file"
     assert job.telegram_file_id == "telegram-file"
+    assert job.telegram_chat_id == -100123
+    assert job.telegram_message_id == 7
     assert job.file_name.endswith("ota.zip")
     assert "/" not in job.file_name
     assert job.file_size == 1234
@@ -108,6 +113,8 @@ def test_worker_settings_apply_controller_limits_and_credentials():
             "ytdlp_format": "best",
             "gofile_token": "gofile",
             "pixeldrain_api_key": "pixeldrain",
+            "telegram_api_id": 123456,
+            "telegram_api_hash": "abcdef",
         },
     )
 
@@ -117,6 +124,8 @@ def test_worker_settings_apply_controller_limits_and_credentials():
     assert updated.ytdlp_format == "best"
     assert updated.gofile_token == "gofile"
     assert updated.pixeldrain_api_key == "pixeldrain"
+    assert updated.telegram_api_id == 123456
+    assert updated.telegram_api_hash == "abcdef"
 
 
 def test_worker_settings_keep_repository_credentials_when_payload_is_blank():
@@ -144,6 +153,98 @@ def test_worker_settings_reject_invalid_limits():
 
     with pytest.raises(remote.RemoteJobError, match="invalid settings"):
         worker._settings_from_payload(make_settings(), {"max_file_size": "huge"})
+
+
+class FakeReporter:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, *, force: bool = False) -> None:
+        self.calls += 1
+
+
+class NoDownloadAPI:
+    def download_file(self, *args, **kwargs):
+        raise AssertionError("The Bot API should not be used when MTProto works.")
+
+
+def telegram_job(**overrides):
+    file_name = overrides.pop("file_name", "big.bin")
+    file_size = overrides.pop("file_size", None)
+    job = new_job(
+        user_id=1,
+        chat_id=2,
+        source=file_name,
+        host="gofile",
+        source_kind="telegram_file",
+        telegram_file_id="file-id",
+        **overrides,
+    )
+    job.update(file_name=file_name, file_size=file_size)
+    return job
+
+
+def test_worker_uses_mtproto_for_telegram_downloads(tmp_path, monkeypatch):
+    settings = make_settings(
+        download_dir=tmp_path,
+        telegram_api_id=123,
+        telegram_api_hash="hash",
+    )
+    job = telegram_job(
+        telegram_chat_id=-100123,
+        telegram_message_id=9,
+        file_size=21 * 1024 * 1024,
+    )
+    captured = {}
+
+    def fake_download(**kwargs):
+        captured.update(kwargs)
+        destination = kwargs["destination"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"data")
+        kwargs["progress"](4, 4)
+        return destination
+
+    monkeypatch.setattr(worker.telegram_mtproto, "download_message", fake_download)
+
+    worker._download_telegram_source(
+        NoDownloadAPI(), job, settings, FakeReporter()
+    )
+
+    assert captured["chat_id"] == -100123
+    assert captured["message_id"] == 9
+    assert captured["max_size"] == worker.telegram_mtproto.MTProto_FILE_LIMIT
+    assert job.local_path.read_bytes() == b"data"
+    assert job.file_size == 4
+    assert job.percent == 100.0
+
+
+def test_worker_uses_bot_api_for_small_telegram_downloads(tmp_path):
+    settings = make_settings(download_dir=tmp_path)
+    job = telegram_job(file_size=1024)
+    calls = []
+
+    class FakeAPI:
+        def download_file(self, file_id, path, *, max_size, cancel):
+            calls.append((file_id, max_size))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"data")
+            return path
+
+    worker._download_telegram_source(FakeAPI(), job, settings, FakeReporter())
+
+    assert calls == [("file-id", worker.TELEGRAM_FILE_LIMIT)]
+    assert job.local_path.read_bytes() == b"data"
+
+
+def test_worker_rejects_large_telegram_download_without_mtproto(tmp_path):
+    settings = make_settings(download_dir=tmp_path)
+    job = telegram_job(file_size=21 * 1024 * 1024)
+
+    with pytest.raises(DownloadError, match="20 MB"):
+        worker._download_telegram_source(
+            NoDownloadAPI(), job, settings, FakeReporter()
+        )
 
 
 class FakeAPI:

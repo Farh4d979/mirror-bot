@@ -76,6 +76,34 @@ def test_render_done_job():
     assert "Farhad" in text
 
 
+def test_render_telegram_upload_says_sent_to_this_chat():
+    job = new_job(
+        user_id=1,
+        chat_id=2,
+        source="https://example.com/a.zip",
+        host="telegram",
+        user_name="Farhad",
+    )
+    job.update(
+        status="done",
+        stage="done",
+        percent=100.0,
+        file_name="a.zip",
+        file_size=1234,
+        started_at=100.0,
+        finished_at=130.0,
+        result=UploadResult(
+            url="tg://openmessage?chat_id=2&message_id=5",
+            host="Telegram",
+            detail="Sent to this chat",
+        ),
+    )
+    text = render_final(job)
+    assert "Sent to this chat" in text
+    assert "tg://openmessage" not in text
+    assert "Telegram" in text
+
+
 def test_render_compressed_job_reports_the_archive_and_sha256():
     job = new_job(
         user_id=1,
@@ -338,3 +366,5 @@ def test_settings_defaults():
     settings = Settings(telegram_token="x")
     assert settings.max_concurrent_jobs == 2
     assert settings.gofile_token is None
+    assert settings.telegram_api_id is None
+    assert settings.telegram_api_hash is None

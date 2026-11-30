@@ -17,6 +17,8 @@ export interface Config {
   ytdlpFormat: string;
   gofileToken: string;
   pixeldrainApiKey: string;
+  telegramApiId: number;
+  telegramApiHash: string;
   botUsername: string;
 }
 
@@ -74,6 +76,11 @@ export function loadConfig(env: Env): Config {
     ytdlpFormat: String(env.YTDLP_FORMAT || "").trim() || "bv*+ba/b",
     gofileToken: String(env.GOFILE_TOKEN || "").trim(),
     pixeldrainApiKey: String(env.PIXELDRAIN_API_KEY || "").trim(),
+    telegramApiId: (() => {
+      const value = Number.parseInt(String(env.TELEGRAM_API_ID || ""), 10);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    })(),
+    telegramApiHash: String(env.TELEGRAM_API_HASH || "").trim(),
     botUsername: String(env.BOT_USERNAME || "").replace(/^@/, "").trim(),
   };
 }

@@ -1,8 +1,8 @@
 # Telegram Mirror Bot
 
-A Telegram bot that takes a link or a file, downloads it if needed, and re-uploads it to **Gofile or Pixeldrain**.
+A Telegram bot that takes a link or a file, downloads it if needed, and re-uploads it to **Gofile, Pixeldrain, or back to the same Telegram chat**.
 
-It handles direct file links, web pages where the file is hidden behind a "Download" button, video sites supported by yt-dlp, image galleries supported by gallery-dl, public MEGA links, magnet links, `.torrent` files, and Telegram attachments you reply to with `/gf` or `/px`.
+It handles direct file links, web pages where the file is hidden behind a "Download" button, video sites supported by yt-dlp, image galleries supported by gallery-dl, public MEGA links, magnet links, `.torrent` files, and Telegram attachments you reply to with `/gf`, `/px`, or `/tg`.
 
 ```
 Telegram link / replied file
@@ -14,10 +14,10 @@ Telegram link / replied file
    aria2c (HTTP / torrent), yt-dlp (video), gallery-dl (galleries), megadl (MEGA)
           │
           ▼
-   Gofile or Pixeldrain upload
+   Gofile, Pixeldrain, or Telegram upload
           │
           ▼
-   Public link sent back in Telegram
+   Public link or the uploaded file sent back in Telegram
 ```
 
 ## Features
@@ -29,9 +29,10 @@ Telegram link / replied file
 - Image galleries through gallery-dl (Pixiv, Danbooru, Gelbooru, Imgur albums, DeviantArt, Flickr, ArtStation, Tumblr, Reddit image posts, and many more).
 - Public MEGA file and folder links through megatools (`megadl`). The progress card shows the bytes written so far, even though megadl's own progress output is disabled.
 - Android partition dumps: `/gf <link> -dump boot,vendor` downloads an OTA zip, fastboot ROM, or `.7z`/`.rar` archive, extracts only the requested images from `payload.bin` or `super.img`, and uploads each image separately.
-- Maximum compression: `/compress-gf <link>` and `/compress-px <link>` repack the download (or the requested `-dump` partitions) into one 7-Zip archive with LZMA2, report its SHA-256, and upload the archive.
+- Maximum compression: `/compress-gf <link>`, `/compress-px <link>`, and `/compress-tg <link>` repack the download (or the requested `-dump` partitions) into one 7-Zip archive with LZMA2, report its SHA-256, and upload the archive.
 - Magnet links and `.torrent` files through aria2c (DHT enabled, seeding disabled).
-- Telegram attachments — documents, photos, video, audio, voice notes, animations and stickers — are mirrored only when you reply to them with `/gf` or `/px`. Unsolicited media is ignored. Telegram's cloud Bot API limits bot downloads to 20 MB per attachment.
+- Telegram attachments — documents, photos, video, audio, voice notes, animations and stickers — are mirrored only when you reply to them with `/gf`, `/px`, or `/tg`. Unsolicited media is ignored. Telegram's cloud Bot API limits bot downloads to 20 MB per attachment; with optional Kurigram/MTProto credentials (`TELEGRAM_API_ID` and `TELEGRAM_API_HASH`) the bot downloads replied files up to 2 GB instead.
+- Telegram as an upload destination: `/tg <link>` (or a reply to a file) sends the result back to the same chat. MTProto handles uploads up to 2 GB; without MTProto, files up to 50 MB fall back to the Bot API `sendDocument`. Inline `/tg` is rejected because the destination chat is unknown.
 - Gofile share links (`gofile.io/d/...`) resolve through Gofile's API using a temporary guest token. Folder links are supported; the bot downloads the largest file or every file in `MULTI_FILE_MODE=zip`.
 - Gofile guest uploads work with no account. An optional `GOFILE_TOKEN` uses your account. The bot does not reject a file by size on its own; Gofile's server enforces the plan limits.
 - Pixeldrain uploads (`/px`, `/compress-px`) use your Pixeldrain API key, with the free plan allowing 10 GB per file and Pro allowing 100 GB per file.
@@ -48,9 +49,9 @@ Telegram link / replied file
 
 The Telegram poller runs on your Windows PC, but the heavy work does not. The
 PC receives commands and starts one `job.yml` workflow run per job. The worker
-downloads the file, extracts partitions if asked, uploads to Gofile or
-Pixeldrain, edits the progress message directly through the Bot API, and posts
-the final link. The PC only tracks the run id so `/status` and `/cancel` work.
+downloads the file, extracts partitions if asked, uploads to Gofile,
+Pixeldrain, or the chat, edits the progress message directly through the Bot
+API, and posts the final link. The PC only tracks the run id so `/status` and `/cancel` work.
 
 This keeps the PC responsive and avoids running aria2c, ffmpeg, payload dumper
 and the uploads on your own connection. The tradeoffs are a 1-3 minute wait for
@@ -188,6 +189,8 @@ not count toward that limit.
 | `ALLOWED_USER_IDS` | `.env`; owner IDs for DMs and trusted groups |
 | `GOFILE_TOKEN` | Optional, from `.env` |
 | `PIXELDRAIN_API_KEY` | Optional, required for `/px` and `/compress-px` |
+| `TELEGRAM_API_ID` | Optional, from `.env`; enables 2 GB Telegram transfers |
+| `TELEGRAM_API_HASH` | Optional, from `.env`; must be paired with `TELEGRAM_API_ID` |
 
 Non-secret Worker settings live in `cloudflare\wrangler.toml`: `ACTIONS_REPO`,
 `ACTIONS_REF`, `REMOTE_WORKFLOW`, `MAX_FILE_SIZE`, `JOB_TIMEOUT`,
@@ -281,6 +284,8 @@ Actions busy indefinitely.
    | `REMOTE_JOB_KEY` | yes for split mode | Fernet key shared with the PC. `scripts\configure-remote.ps1` generates it and uploads it for you. Never paste it into chat or a commit. |
    | `GOFILE_TOKEN` | optional | Uses your Gofile account for uploads and share-link downloads instead of guest tokens. The split worker receives this from the encrypted payload, so this secret is only needed by the fallback poller. |
    | `PIXELDRAIN_API_KEY` | optional | Required for `/px` and `/compress-px` uploads. Also authenticates Pixeldrain downloads; a Pro/Prepaid key uses the account's own transfer quota. The split worker receives this from the encrypted payload. |
+   | `TELEGRAM_API_ID` | optional | Kurigram/MTProto API ID from [my.telegram.org](https://my.telegram.org). With `TELEGRAM_API_HASH`, replied Telegram files download and `/tg` uploads up to 2 GB. The split worker receives both values from the encrypted payload; the fallback poller reads this secret. |
+   | `TELEGRAM_API_HASH` | optional | Kurigram/MTProto API hash paired with `TELEGRAM_API_ID`. |
 
    Optional repository **variables** (Settings → Secrets and variables → Actions → Variables): `MAX_FILE_SIZE` (`0`, unlimited), `MAX_CONCURRENT_JOBS` (`1`), `JOB_TIMEOUT` (`7200`), `MULTI_FILE_MODE` (`largest`), `YTDLP_FORMAT` (`bv*+ba/b`), `GOFILE_WT_SALT` (only needed if Gofile rotates its website-token salt). These apply to the fallback poller; the split worker receives the PC's current values inside the encrypted payload.
 
@@ -306,7 +311,7 @@ Actions busy indefinitely.
 
 ## Local setup
 
-Requirements: Python 3.10+ (3.12 recommended), [aria2](https://aria2.github.io/) and ffmpeg. Without aria2, direct HTTP downloads still work through Python, but torrents/magnets do not. MEGA links additionally need megatools (`megadl`, or the newer Windows `megatools.exe`). `-dump` extraction needs [payload-dumper-go](https://github.com/ssut/payload-dumper-go/releases) and [7-Zip](https://www.7-zip.org/) for `.7z`/`.rar` ROMs; `/compress-gf` and `/compress-px` also need 7-Zip. gallery-dl and yt-dlp are installed from `requirements.txt`.
+Requirements: Python 3.10+ (3.12 recommended), [aria2](https://aria2.github.io/) and ffmpeg. Without aria2, direct HTTP downloads still work through Python, but torrents/magnets do not. MEGA links additionally need megatools (`megadl`, or the newer Windows `megatools.exe`). `-dump` extraction needs [payload-dumper-go](https://github.com/ssut/payload-dumper-go/releases) and [7-Zip](https://www.7-zip.org/) for `.7z`/`.rar` ROMs; `/compress-gf`, `/compress-px`, and `/compress-tg` also need 7-Zip. gallery-dl, yt-dlp, and Kurigram are installed from `requirements.txt`. Kurigram/MTProto is optional: add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` to `.env` to raise Telegram downloads and `/tg` uploads to 2 GB.
 
 On Windows, the setup script installs aria2, ffmpeg, 7-Zip, megatools,
 payload-dumper-go, creates `.venv`, and installs the Python dependencies:
@@ -400,6 +405,8 @@ The image includes aria2, ffmpeg, megatools, payload-dumper-go, 7-Zip and galler
 | `ALLOWED_USER_IDS` | empty | Comma-separated Telegram user IDs allowed to use the bot in private chats. Groups work while at least one of these IDs is a member. Empty means anyone can DM the bot and use any group. |
 | `GOFILE_TOKEN` | empty | Optional Gofile account token. Empty = guest uploads. |
 | `PIXELDRAIN_API_KEY` | empty | Pixeldrain API key. Required for `/px` and `/compress-px`; also used to authenticate Pixeldrain downloads. |
+| `TELEGRAM_API_ID` | empty | Optional Kurigram/MTProto API ID. With `TELEGRAM_API_HASH`, replied files download and `/tg` uploads up to 2 GB instead of the Bot API's 20 MB/50 MB limits. |
+| `TELEGRAM_API_HASH` | empty | Optional Kurigram/MTProto API hash paired with `TELEGRAM_API_ID`. |
 | `MAX_FILE_SIZE` | `0` | Maximum downloaded file size; `0` = no bot-side limit |
 | `MAX_CONCURRENT_JOBS` | `2` | Parallel local/fallback jobs (`1` in the Actions workflow). Split-mode jobs each get their own runner. |
 | `JOB_TIMEOUT` | `7200` | Per-job timeout in seconds |
@@ -419,7 +426,7 @@ The image includes aria2, ffmpeg, megatools, payload-dumper-go, 7-Zip and galler
 | `STATE_FILE` | `.state/telegram.json` | Telegram offset state. The PC runner uses `.state/local-telegram.json`. |
 | `ARIA2C_PATH` | `aria2c` | Path to the aria2c binary |
 | `PAYLOAD_DUMPER_PATH` | `payload-dumper-go` | Path to payload-dumper-go, used by `-dump` |
-| `SEVEN_ZIP_PATH` | `7z` | Path to the 7-Zip executable, used by `-dump` for `.7z`/`.rar` archives and by `/compress-gf`/`/compress-px` |
+| `SEVEN_ZIP_PATH` | `7z` | Path to the 7-Zip executable, used by `-dump` for `.7z`/`.rar` archives and by `/compress-gf`/`/compress-px`/`/compress-tg` |
 | `ALLOW_PRIVATE_URLS` | `0` | **Dangerous.** Allows localhost/private IP links. Keep off in production. |
 | `LOG_LEVEL` | `INFO` | Python log level |
 
@@ -432,20 +439,22 @@ The image includes aria2, ffmpeg, megatools, payload-dumper-go, 7-Zip and galler
 | `/gf <link> -dump boot,vendor` | Extract only those Android partitions from `payload.bin` or `super.img` (ZIP, TAR, 7z or RAR), then upload each one |
 | `/compress-gf <link>` | Pack the download into a maximum-compression 7z, report its SHA-256, and upload it to Gofile |
 | `/compress-px <link>` | Same, but upload the 7z to Pixeldrain (requires `PIXELDRAIN_API_KEY`) |
+| `/compress-tg <link>` | Same, but send the 7z archive to the chat |
 | `/mirror <link>` | Same as `/gf` |
 | `/px <link>` | Upload a link to Pixeldrain, or reply to a file with `/px` (requires `PIXELDRAIN_API_KEY`) |
+| `/tg <link>` | Send a link's file to the current chat, or reply to a file with `/tg` (2 GB with MTProto, 50 MB Bot API fallback) |
 | `/status` | Active jobs |
 | `/cancel` | Cancel your active jobs |
 | `/id` | Show your Telegram user/chat ID |
 | `/handoff` | PC runner only: stop the local bot and start the Actions fallback |
 
-Send a link or a magnet link directly. To mirror a file, GIF or `.torrent` that is already in the chat, reply to it with `/gf`, `/mirror`, `/px`, `/compress-gf`, or `/compress-px`. Attachments sent without one of those commands are ignored. Cloud bots can download replied attachments up to 20 MB.
+Send a link or a magnet link directly. To mirror a file, GIF or `.torrent` that is already in the chat, reply to it with `/gf`, `/mirror`, `/px`, `/tg`, `/compress-gf`, `/compress-px`, or `/compress-tg`. Attachments sent without one of those commands are ignored. Cloud bots can download replied attachments up to 20 MB; add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` to raise that to 2 GB.
 
 In groups, use commands such as `/gf@YourBot <link>`. Plain links are ignored there so the bot does not reply to every message. Private chats are owner-only; a group is enabled while at least one `ALLOWED_USER_IDS` member is in it.
 
 ### Inline mode
 
-Type `@YourBot /gf <link>` in any chat, including a private chat with someone else, and pick the result. If inline feedback is enabled in BotFather the job starts automatically. Otherwise the posted card shows **▶️ Start mirroring**; tap it once to start. The bot posts the card in that chat and keeps editing it with live progress and the final link, so the result is visible to everyone there without opening a separate chat with the bot. `/px <link>`, `/compress-gf <link>`, `/compress-px <link>` and `-dump boot,vendor` work the same way.
+Type `@YourBot /gf <link>` in any chat, including a private chat with someone else, and pick the result. If inline feedback is enabled in BotFather the job starts automatically. Otherwise the posted card shows **▶️ Start mirroring**; tap it once to start. The bot posts the card in that chat and keeps editing it with live progress and the final link, so the result is visible to everyone there without opening a separate chat with the bot. `/px <link>`, `/compress-gf <link>`, `/compress-px <link>` and `-dump boot,vendor` work the same way. `/tg` and `/compress-tg` are rejected inline because the destination chat is unknown; send them as normal messages instead.
 
 Inline mode is authorized by the Telegram account that types the query, not by the target chat, because Telegram does not reveal the target chat to the bot. When `ALLOWED_USER_IDS` is set, only those users can use it. Inline cards cannot be deleted by bots, so the completion card is edited in place instead of the delete-then-send used in normal chats. Reply-to-file is not available inline; send a direct link instead.
 
@@ -468,13 +477,13 @@ Supported sources inside the download:
 
 If a logical partition exists in both slots, `-dump vendor` picks `vendor_a` (slot A); ask for `vendor_a,vendor_b` to get both. File names in the result are the actual partition names, so `vendor` may produce `vendor_a.img`. Partitions that were requested but do not exist are listed in the final message; if none exist, the job fails with the available partition names. Incremental (delta) OTAs need the previous firmware and are not supported. Password-protected 7z/RAR archives, `.lz4` members and Samsung `.tar.md5` firmware are not supported — extract those first.
 
-`-dump` works with both `/gf` and `/px`, and with a file you reply to.
+`-dump` works with `/gf`, `/px`, and `/tg`, and with a file you reply to.
 
 Extraction needs free disk space for the requested images, not for the whole `super.img`, but the downloaded ROM is kept until the job finishes. payload-dumper-go and 7-Zip are installed by the GitHub Actions workflow, the Docker image (7-Zip only), and `scripts\setup-windows.ps1`. For a manual local run, install [7-Zip](https://www.7-zip.org/) so `7z`/`7zz` is on `PATH` (or set `SEVEN_ZIP_PATH`), download payload-dumper-go from [ssut/payload-dumper-go](https://github.com/ssut/payload-dumper-go/releases) and put it on `PATH` (or set `PAYLOAD_DUMPER_PATH`), and install `xz` if your payloads need it.
 
-### Maximum compression (`/compress-gf`, `/compress-px`)
+### Maximum compression (`/compress-gf`, `/compress-px`, `/compress-tg`)
 
-`/compress-gf <link>` and `/compress-px <link>` download the file, pack it with 7-Zip at maximum compression (`-mx=9`, LZMA2, solid), print the archive's SHA-256, and upload the `.7z` to Gofile or Pixeldrain. The final card lists the archive name, size, SHA-256, and download link. Reply to an attachment with `/compress-gf` or `/compress-px` to compress a Telegram file.
+`/compress-gf <link>`, `/compress-px <link>`, and `/compress-tg <link>` download the file, pack it with 7-Zip at maximum compression (`-mx=9`, LZMA2, solid), print the archive's SHA-256, and upload the `.7z` to Gofile, Pixeldrain, or the current chat. The final card lists the archive name, size, SHA-256, and download link. Reply to an attachment with `/compress-gf`, `/compress-px`, or `/compress-tg` to compress a Telegram file.
 
 Add `-dump` to compress the extracted partitions instead of the original download. The requested images are packed into one archive named after the source and partitions, for example `ota-boot-vendor.7z`; the images are not uploaded separately.
 
@@ -485,7 +494,7 @@ Compression needs [7-Zip](https://www.7-zip.org/) just like `-dump`. It runs in 
 | Source | Support |
 |---|---|
 | Direct file URLs (any type: `.zip`, `.iso`, `.apk`, `.pdf`, `.mp3`, `.mp4`, …) | ✅ aria2c |
-| Telegram files replied to with `/gf` or `/px` (documents, photos, video, audio, voice, stickers) | ✅ direct upload, ≤20 MB |
+| Telegram files replied to with `/gf`, `/px`, or `/tg` (documents, photos, video, audio, voice, stickers) | ✅ direct upload, ≤20 MB (≤2 GB with MTProto) |
 | Pages with a Download button | ✅ heuristic resolver |
 | GitHub releases | ✅ GitHub API picks the first asset |
 | Google Drive single files | ✅ converted to a direct download URL |

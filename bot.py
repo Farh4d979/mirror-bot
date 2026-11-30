@@ -38,6 +38,7 @@ from telegram.ext import (
 )
 
 from mirror.config import Settings, load_settings
+from mirror import telegram_mtproto
 from mirror.dumper import normalize_partitions, parse_dump_args
 from mirror.errors import DumpError
 from mirror.handoff import (
@@ -207,6 +208,14 @@ def _inline_usage_text() -> str:
     )
 
 
+def _inline_telegram_text() -> str:
+    return (
+        "Telegram uploads need a real chat, so <code>/tg</code> and "
+        "<code>/compress-tg</code> do not work in inline mode. Send the command "
+        "as a normal message in the private chat instead."
+    )
+
+
 def _inline_pending_text(
     host: str, dump_partitions: Sequence[str], compress: bool = False
 ) -> str:
@@ -274,6 +283,8 @@ def _parse_inline_request(text: str):
     if tokens and tokens[0].startswith("/"):
         first = tokens[0].split("@", 1)[0].lower()
         command = first[1:]
+        if command in {"tg", "compress-tg", "compress_tg"}:
+            return None, host, _inline_telegram_text()
         if command not in {
             "gf",
             "mirror",
@@ -403,6 +414,9 @@ async def _save_telegram_file(
     filename: str,
     status: Message,
     settings: Settings,
+    *,
+    source_chat_id: Optional[int] = None,
+    source_message_id: Optional[int] = None,
 ) -> Optional[Path]:
     uploads = (settings.download_dir / "uploads").resolve()
     uploads.mkdir(parents=True, exist_ok=True)
@@ -410,17 +424,54 @@ async def _save_telegram_file(
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / filename
 
-    try:
-        telegram_file = await attachment.get_file()
-        await telegram_file.download_to_drive(custom_path=str(path))
-    except (TelegramError, OSError) as exc:
-        _discard_upload(path)
-        error = f"Could not download that file: {html.escape(str(exc))}"
+    size = getattr(attachment, "file_size", None)
+    use_mtproto = (
+        telegram_mtproto.configured(settings)
+        and source_chat_id is not None
+        and source_message_id is not None
+    )
+    if use_mtproto:
         try:
-            await status.edit_text(error, parse_mode=ParseMode.HTML)
-        except TelegramError:
-            await message.reply_text(error, parse_mode=ParseMode.HTML)
-        return None
+            await asyncio.to_thread(
+                telegram_mtproto.download_message,
+                settings=settings,
+                chat_id=int(source_chat_id),
+                message_id=int(source_message_id),
+                destination=path,
+                max_size=settings.max_file_size,
+            )
+        except Exception as exc:
+            _discard_upload(path)
+            error = f"Could not download that file: {html.escape(str(exc))}"
+            try:
+                await status.edit_text(error, parse_mode=ParseMode.HTML)
+            except TelegramError:
+                await message.reply_text(error, parse_mode=ParseMode.HTML)
+            return None
+    else:
+        if size and size > TELEGRAM_FILE_LIMIT:
+            _discard_upload(path)
+            error = (
+                "Telegram only lets bots download files up to 20 MB. "
+                "Add TELEGRAM_API_ID and TELEGRAM_API_HASH to raise the limit "
+                "to 2 GB, or send a direct link to a larger file instead."
+            )
+            try:
+                await status.edit_text(error)
+            except TelegramError:
+                await message.reply_text(error)
+            return None
+        try:
+            telegram_file = await attachment.get_file()
+            await telegram_file.download_to_drive(custom_path=str(path))
+        except (TelegramError, OSError) as exc:
+            _discard_upload(path)
+            error = f"Could not download that file: {html.escape(str(exc))}"
+            try:
+                await status.edit_text(error, parse_mode=ParseMode.HTML)
+            except TelegramError:
+                await message.reply_text(error, parse_mode=ParseMode.HTML)
+            return None
 
     if not path.exists() or path.stat().st_size == 0:
         _discard_upload(path)
@@ -912,6 +963,8 @@ async def _submit_job(
     source_kind: str = "url",
     local_path: Optional[Path] = None,
     telegram_file_id: Optional[str] = None,
+    telegram_chat_id: Optional[int] = None,
+    telegram_message_id: Optional[int] = None,
     file_name: Optional[str] = None,
     file_size: Optional[int] = None,
     status_message: Optional[Message] = None,
@@ -947,7 +1000,9 @@ async def _submit_job(
         # The PC owns local uploads. A remote worker uses the credentials in
         # the encrypted payload or its repository secrets, so the controller
         # cannot reliably check them here.
-        usable, reason = get_uploader(host, settings).available()
+        usable, reason = get_uploader(
+            host, settings, chat_id=update.effective_chat.id
+        ).available()
         if not usable:
             await reject(f"⚠️ {html.escape(reason)}")
             return
@@ -966,6 +1021,8 @@ async def _submit_job(
         source_kind=source_kind,
         local_path=local_path,
         telegram_file_id=telegram_file_id,
+        telegram_chat_id=telegram_chat_id,
+        telegram_message_id=telegram_message_id,
         inline_message_id=inline_message_id,
         dump_partitions=dump_partitions,
         compress=compress,
@@ -1142,9 +1199,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             else ""
         )
         + "To mirror a file or GIF that is already in the chat, reply to it with "
-        "<code>/gf</code> or <code>/px</code>. Other attachments are ignored. "
-        "Telegram bots can download replied attachments up to 20 MB; send a link "
-        "for anything larger.\n\n"
+        "<code>/gf</code>, <code>/px</code>, or <code>/tg</code>. Other "
+        "attachments are ignored. Telegram bots can download replied attachments "
+        "up to 20 MB; add <code>TELEGRAM_API_ID</code> and "
+        "<code>TELEGRAM_API_HASH</code> to raise that to 2 GB.\n\n"
         "Any file type, Gofile share links, pages with a download button, video sites, "
         "image galleries, and public MEGA links are supported.\n\n"
         "<b>Commands</b>\n"
@@ -1152,9 +1210,12 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/mirror &lt;link&gt; — same as /gf\n"
         "/px &lt;link&gt; — upload to Pixeldrain, or reply to a file with /px "
         "(requires a free Pixeldrain API key)\n"
+        "/tg &lt;link&gt; — send the result to this chat, or reply to a file with "
+        "/tg (MTProto handles up to 2 GB; small files fall back to the Bot API)\n"
         "/compress-gf &lt;link&gt; — download, pack into a maximum-compression "
         "7z archive, upload to Gofile, and report the archive SHA-256\n"
         "/compress-px &lt;link&gt; — same, but upload the 7z to Pixeldrain\n"
+        "/compress-tg &lt;link&gt; — same, but send the 7z archive to this chat\n"
         "/status — active jobs\n"
         "/cancel — cancel your jobs\n"
         "/id — show your Telegram ID\n"
@@ -1171,7 +1232,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/compress-gf &lt;link&gt; -dump boot,vendor — extract those images, "
         "pack them into one maximum-compression 7z archive, upload it, and "
         "report its SHA-256. <code>/compress-px</code> does the same for "
-        "Pixeldrain. Compression needs 7-Zip on the worker (set "
+        "Pixeldrain, and <code>/compress-tg</code> sends the archive to this "
+        "chat. Compression needs 7-Zip on the worker (set "
         "<code>SEVEN_ZIP_PATH</code> if it is not on PATH).",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
@@ -1288,6 +1350,10 @@ async def cmd_px(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _cmd_link(update, context, command="px", host="pixeldrain")
 
 
+async def cmd_tg(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _cmd_link(update, context, command="tg", host="telegram")
+
+
 async def cmd_compress(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Route /compress-gf and /compress-px.
 
@@ -1307,6 +1373,15 @@ async def cmd_compress(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             compress=True,
         )
         return
+    if token in {"/compress-tg", "/compress_tg"}:
+        await _cmd_link(
+            update,
+            context,
+            command="compress-tg",
+            host="telegram",
+            compress=True,
+        )
+        return
     if token in {"/compress-gf", "/compress_gf"}:
         await _cmd_link(
             update,
@@ -1318,7 +1393,8 @@ async def cmd_compress(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if message is not None:
         await message.reply_text(
             "Usage: <code>/compress-gf &lt;link&gt; [-dump boot,vendor]</code>\n"
-            "<code>/compress-px &lt;link&gt; [-dump boot,vendor]</code>",
+            "<code>/compress-px &lt;link&gt; [-dump boot,vendor]</code>\n"
+            "<code>/compress-tg &lt;link&gt; [-dump boot,vendor]</code>",
             parse_mode=ParseMode.HTML,
         )
 
@@ -1487,10 +1563,25 @@ async def _mirror_attachment(
             "application/x-bittorrent; charset=utf-8",
         }
         if is_torrent:
-            if document.file_size and document.file_size > TELEGRAM_FILE_LIMIT:
+            mtproto_ready = telegram_mtproto.configured(settings)
+            if (
+                document.file_size
+                and document.file_size > TELEGRAM_FILE_LIMIT
+                and not mtproto_ready
+            ):
                 await message.reply_text(
                     "Telegram only lets bots download files up to 20 MB. "
-                    "Send a direct link to a larger .torrent file instead."
+                    "Add TELEGRAM_API_ID and TELEGRAM_API_HASH to raise the "
+                    "limit to 2 GB, or send a direct link to a larger .torrent "
+                    "file instead."
+                )
+                return
+            if (
+                document.file_size
+                and document.file_size > telegram_mtproto.MTProto_FILE_LIMIT
+            ):
+                await message.reply_text(
+                    "Telegram bots can download files up to 2 GB over MTProto."
                 )
                 return
             filename = sanitize_filename(name or "file.torrent", "file.torrent")
@@ -1507,6 +1598,10 @@ async def _mirror_attachment(
                     source=filename,
                     source_kind="torrent_file",
                     telegram_file_id=file_id,
+                    telegram_chat_id=getattr(attachment_message, "chat_id", None),
+                    telegram_message_id=getattr(
+                        attachment_message, "message_id", None
+                    ),
                     file_name=filename,
                     file_size=document.file_size,
                     host=host,
@@ -1519,7 +1614,13 @@ async def _mirror_attachment(
                 parse_mode=ParseMode.HTML,
             )
             path = await _save_telegram_file(
-                message, document, filename, status, settings
+                message,
+                document,
+                filename,
+                status,
+                settings,
+                source_chat_id=getattr(attachment_message, "chat_id", None),
+                source_message_id=getattr(attachment_message, "message_id", None),
             )
             if path is None:
                 return
@@ -1529,6 +1630,10 @@ async def _mirror_attachment(
                 source=filename,
                 source_kind="torrent_file",
                 local_path=path,
+                telegram_chat_id=getattr(attachment_message, "chat_id", None),
+                telegram_message_id=getattr(
+                    attachment_message, "message_id", None
+                ),
                 status_message=status,
                 host=host,
                 dump_partitions=dump_partitions,
@@ -1537,10 +1642,17 @@ async def _mirror_attachment(
             return
 
     size = getattr(attachment, "file_size", None)
-    if size and size > TELEGRAM_FILE_LIMIT:
+    mtproto_ready = telegram_mtproto.configured(settings)
+    if size and size > TELEGRAM_FILE_LIMIT and not mtproto_ready:
         await message.reply_text(
             "Telegram only lets bots download files up to 20 MB. "
-            "Send a direct link to a larger file instead."
+            "Add TELEGRAM_API_ID and TELEGRAM_API_HASH to raise the limit to "
+            "2 GB, or send a direct link to a larger file instead."
+        )
+        return
+    if size and size > telegram_mtproto.MTProto_FILE_LIMIT:
+        await message.reply_text(
+            "Telegram bots can download files up to 2 GB over MTProto."
         )
         return
     if size and settings.max_file_size > 0 and size > settings.max_file_size:
@@ -1564,6 +1676,8 @@ async def _mirror_attachment(
             source=filename,
             source_kind="telegram_file",
             telegram_file_id=file_id,
+            telegram_chat_id=getattr(attachment_message, "chat_id", None),
+            telegram_message_id=getattr(attachment_message, "message_id", None),
             file_name=filename,
             file_size=size,
             host=host,
@@ -1576,7 +1690,15 @@ async def _mirror_attachment(
         f"Downloading <code>{html.escape(filename)}</code> from Telegram…",
         parse_mode=ParseMode.HTML,
     )
-    path = await _save_telegram_file(message, attachment, filename, status, settings)
+    path = await _save_telegram_file(
+        message,
+        attachment,
+        filename,
+        status,
+        settings,
+        source_chat_id=getattr(attachment_message, "chat_id", None),
+        source_message_id=getattr(attachment_message, "message_id", None),
+    )
     if path is None:
         return
     await _submit_job(
@@ -1585,6 +1707,8 @@ async def _mirror_attachment(
         source=filename,
         source_kind="telegram_file",
         local_path=path,
+        telegram_chat_id=getattr(attachment_message, "chat_id", None),
+        telegram_message_id=getattr(attachment_message, "message_id", None),
         status_message=status,
         host=host,
         dump_partitions=dump_partitions,
@@ -1840,6 +1964,7 @@ async def post_init(app: Application) -> None:
         BotCommand("gf", "Upload to Gofile: /gf <link>"),
         BotCommand("mirror", "Upload to Gofile: /mirror <link>"),
         BotCommand("px", "Upload to Pixeldrain: /px <link>"),
+        BotCommand("tg", "Send the file to this chat: /tg <link>"),
         BotCommand("status", "Show active jobs"),
         BotCommand("cancel", "Cancel your jobs"),
         BotCommand("id", "Show your Telegram ID"),
@@ -1868,9 +1993,11 @@ def _register(app: Application, settings: Settings, manager: JobManager) -> None
     app.add_handler(CommandHandler("gf", cmd_gf))
     app.add_handler(CommandHandler("mirror", cmd_mirror))
     app.add_handler(CommandHandler("px", cmd_px))
+    app.add_handler(CommandHandler("tg", cmd_tg))
     app.add_handler(CommandHandler("compress", cmd_compress))
     app.add_handler(CommandHandler("compress_gf", cmd_compress))
     app.add_handler(CommandHandler("compress_px", cmd_compress))
+    app.add_handler(CommandHandler("compress_tg", cmd_compress))
     app.add_handler(CommandHandler("status", cmd_status))
     app.add_handler(CommandHandler("cancel", cmd_cancel))
     app.add_handler(CommandHandler("id", cmd_id))

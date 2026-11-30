@@ -98,6 +98,15 @@ def render_final(job: Job) -> str:
             for result in results:
                 name = html.escape(result.file_name or "image")
                 size = human_size(result.size) if result.size else "?"
+                if result.host.lower() == "telegram":
+                    lines.extend(
+                        [
+                            "",
+                            f"📨 <b>{name}</b> · 💾 {size}",
+                            "📨 Sent to this chat",
+                        ]
+                    )
+                    continue
                 url = html.escape(result.url, quote=True)
                 lines.extend(
                     [
@@ -134,7 +143,10 @@ def render_final(job: Job) -> str:
                 f"🔐 <b>SHA-256:</b> <code>{snap['archive_sha256']}</code>"
             )
         url = html.escape(result.url, quote=True)
-        lines.extend(["", f'🔗 <a href="{url}">{url}</a>'])
+        if result.host.lower() == "telegram":
+            lines.extend(["", "📨 <b>Sent to this chat</b>"])
+        else:
+            lines.extend(["", f'🔗 <a href="{url}">{url}</a>'])
         return "\n".join(lines)
 
     if snap["status"] == "cancelled":

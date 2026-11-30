@@ -69,6 +69,8 @@ def payload_settings(settings: Settings) -> dict[str, Any]:
         "ytdlp_format": settings.ytdlp_format,
         "gofile_token": settings.gofile_token,
         "pixeldrain_api_key": settings.pixeldrain_api_key,
+        "telegram_api_id": settings.telegram_api_id,
+        "telegram_api_hash": settings.telegram_api_hash,
     }
 
 
@@ -103,6 +105,8 @@ def build_payload(
         "file_id": file_id if file_id is not None else job.telegram_file_id,
         "file_name": file_name if file_name is not None else job.file_name,
         "file_size": file_size if file_size is not None else job.file_size,
+        "telegram_chat_id": job.telegram_chat_id,
+        "telegram_message_id": job.telegram_message_id,
         "settings": payload_settings(settings) if settings is not None else {},
     }
 
@@ -128,6 +132,8 @@ class RemoteRecord:
             "host": self.job.host,
             "dump_partitions": list(self.job.dump_partitions),
             "compress": bool(self.job.compress),
+            "telegram_chat_id": self.job.telegram_chat_id,
+            "telegram_message_id": self.job.telegram_message_id,
             "message_id": self.message_id,
             "inline_message_id": self.inline_message_id,
             "run_id": self.run_id,

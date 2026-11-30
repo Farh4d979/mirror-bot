@@ -1,7 +1,7 @@
 /** Shared types for the Cloudflare controller. */
 
 export type SourceKind = "url" | "torrent_file" | "telegram_file";
-export type Host = "gofile" | "pixeldrain";
+export type Host = "gofile" | "pixeldrain" | "telegram";
 export type JobState = "dispatching" | "queued" | "running" | "cancelling";
 
 export interface JobRecord {
@@ -22,6 +22,9 @@ export interface JobRecord {
   fileId?: string | null;
   fileName?: string | null;
   fileSize?: number | null;
+  /** Replied message coordinates for MTProto downloads above 20 MB. */
+  fileChatId?: number | null;
+  fileMessageId?: number | null;
   runId: number;
   runUrl: string;
   createdAt: number;
@@ -53,7 +56,7 @@ export interface GroupCache {
 export interface PendingInline {
   userId: number;
   source: string;
-  host: Host;
+  host: "gofile" | "pixeldrain";
   dumpPartitions: string[];
   compress?: boolean;
   createdAt: number;
@@ -93,6 +96,8 @@ export interface Env {
   REMOTE_WORKFLOW?: string;
   GOFILE_TOKEN?: string;
   PIXELDRAIN_API_KEY?: string;
+  TELEGRAM_API_ID?: string;
+  TELEGRAM_API_HASH?: string;
   MAX_FILE_SIZE?: string;
   JOB_TIMEOUT?: string;
   MULTI_FILE_MODE?: string;

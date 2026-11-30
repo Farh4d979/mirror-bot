@@ -18,6 +18,8 @@ const config: Config = {
   ytdlpFormat: "bv*+ba/b",
   gofileToken: "",
   pixeldrainApiKey: "",
+  telegramApiId: 0,
+  telegramApiHash: "",
   botUsername: "testbot",
 };
 
@@ -59,6 +61,8 @@ describe("GitHub Actions payload", () => {
       file_id: null,
       file_name: null,
       file_size: null,
+      telegram_chat_id: null,
+      telegram_message_id: null,
       settings: {
         max_file_size: 0,
         job_timeout: 7200,
@@ -66,6 +70,8 @@ describe("GitHub Actions payload", () => {
         ytdlp_format: "bv*+ba/b",
         gofile_token: "",
         pixeldrain_api_key: "",
+        telegram_api_id: 0,
+        telegram_api_hash: "",
       },
     });
   });
@@ -86,6 +92,21 @@ describe("GitHub Actions payload", () => {
     expect(payload.file_id).toBe("file-1");
     expect(payload.file_name).toBe("animation_u1.mp4");
     expect(payload.file_size).toBe(1234);
+  });
+
+  it("carries replied-message coordinates for MTProto downloads", () => {
+    const payload = buildPayload(
+      {
+        ...job,
+        sourceKind: "telegram_file",
+        fileId: "file-1",
+        fileChatId: -100123,
+        fileMessageId: 9,
+      },
+      config,
+    );
+    expect(payload.telegram_chat_id).toBe(-100123);
+    expect(payload.telegram_message_id).toBe(9);
   });
 
   it("marks compressed jobs for the Python worker", () => {

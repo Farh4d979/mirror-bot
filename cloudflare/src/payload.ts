@@ -25,6 +25,8 @@ export function buildPayload(
     file_id: job.fileId ?? null,
     file_name: job.fileName ?? null,
     file_size: job.fileSize ?? null,
+    telegram_chat_id: job.fileChatId ?? null,
+    telegram_message_id: job.fileMessageId ?? null,
     settings: {
       max_file_size: config.maxFileSize,
       job_timeout: config.jobTimeout,
@@ -32,6 +34,8 @@ export function buildPayload(
       ytdlp_format: config.ytdlpFormat,
       gofile_token: config.gofileToken,
       pixeldrain_api_key: config.pixeldrainApiKey,
+      telegram_api_id: config.telegramApiId,
+      telegram_api_hash: config.telegramApiHash,
     },
   };
 }

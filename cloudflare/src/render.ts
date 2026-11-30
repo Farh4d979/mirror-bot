@@ -57,7 +57,15 @@ export function renderJob(job: JobRecord, now = Math.floor(Date.now() / 1000)): 
   if (job.compress) lines.push("🗜 <i>7-Zip · maximum compression</i>");
   lines.push(launcherHtml(job));
 
-  const footer = [`📦 ${job.host === "pixeldrain" ? "Pixeldrain" : "Gofile"}`];
+  const footer = [
+    `📦 ${
+      job.host === "pixeldrain"
+        ? "Pixeldrain"
+        : job.host === "telegram"
+          ? "Telegram"
+          : "Gofile"
+    }`,
+  ];
   if (job.fileSize) footer.push(`💾 ${humanSize(job.fileSize)}`);
   if (job.compress) footer.push("🗜 7z");
   if (job.startedAt && now > job.startedAt) {
@@ -118,7 +126,7 @@ export function renderStart(botUsername = ""): string {
     "<b>Mirror bot</b>\n\n"
     + "Send me a link or a magnet link. This Cloudflare Worker only handles "
     + "Telegram commands. A GitHub Actions worker downloads it and uploads it "
-    + "to Gofile or Pixeldrain, then replies with the public link.\n\n"
+    + "to Gofile, Pixeldrain, or this chat, then replies with the result.\n\n"
     + "<b>Inline mode</b>\n"
     + `Type <code>${htmlEscape(inlineHandle)} /gf &lt;link&gt;</code> in any chat. `
     + "The bot posts an inline card there and updates it with progress and the "
@@ -127,9 +135,10 @@ export function renderStart(botUsername = ""): string {
     + "<code>-dump</code>, send the command as a normal message in the private "
     + "chat.\n\n"
     + "To mirror a file or GIF that is already in the chat, reply to it with "
-    + "<code>/gf</code> or <code>/px</code>. Other attachments are ignored. "
-    + "Telegram bots can download replied attachments up to 20 MB; send a link "
-    + "for anything larger.\n\n"
+    + "<code>/gf</code>, <code>/px</code>, or <code>/tg</code>. Other attachments "
+    + "are ignored. Telegram bots can download replied attachments up to 20 MB; "
+    + "add <code>TELEGRAM_API_ID</code> and <code>TELEGRAM_API_HASH</code> to "
+    + "raise that to 2 GB.\n\n"
     + "Any file type, Gofile share links, pages with a download button, video "
     + "sites, image galleries, and public MEGA links are supported.\n\n"
     + "<b>Commands</b>\n"
@@ -137,9 +146,12 @@ export function renderStart(botUsername = ""): string {
     + "/mirror &lt;link&gt; — same as /gf\n"
     + "/px &lt;link&gt; — upload to Pixeldrain, or reply to a file with /px "
     + "(requires a free Pixeldrain API key)\n"
+    + "/tg &lt;link&gt; — send the result to this chat, or reply to a file with "
+    + "/tg (MTProto handles up to 2 GB; small files fall back to the Bot API)\n"
     + "/compress-gf &lt;link&gt; — download, pack into a maximum-compression "
     + "7z archive, upload to Gofile, and report the archive SHA-256\n"
     + "/compress-px &lt;link&gt; — same, but upload the 7z to Pixeldrain\n"
+    + "/compress-tg &lt;link&gt; — same, but send the 7z archive to this chat\n"
     + "/status — active jobs\n"
     + "/cancel — cancel your jobs\n"
     + "/id — show your Telegram ID\n\n"
@@ -150,7 +162,8 @@ export function renderStart(botUsername = ""): string {
     + "<code>-dump boot vendor</code>.\n"
     + "/compress-gf &lt;link&gt; -dump boot,vendor — extract those images, pack "
     + "them into one maximum-compression 7z archive, upload it, and report its "
-    + "SHA-256. <code>/compress-px</code> does the same for Pixeldrain. "
+    + "SHA-256. <code>/compress-px</code> does the same for Pixeldrain, and "
+    + "<code>/compress-tg</code> sends the archive to this chat. "
     + "Compression needs 7-Zip on the worker (set <code>SEVEN_ZIP_PATH</code> "
     + "if it is not on PATH)."
   );

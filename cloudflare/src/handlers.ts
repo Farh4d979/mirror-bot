@@ -22,6 +22,7 @@ import {
 import type { StoreLike } from "./store";
 import type { DeleteResult } from "./telegram";
 import type {
+  Host,
   JobRecord,
   NewJob,
   PendingInline,
@@ -47,6 +48,11 @@ import {
 } from "./utils";
 
 export const TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024;
+const MT_PROTO_FILE_LIMIT = 2000 * 1024 * 1024;
+
+function mtprotoConfigured(config: Config): boolean {
+  return config.telegramApiId > 0 && Boolean(config.telegramApiHash);
+}
 const GROUP_ACCESS_TTL = 5 * 60;
 const botUsernameCache = new Map<string, string>();
 
@@ -296,12 +302,21 @@ async function handleMessage(
       await cancelAllForUser(deps, message, from.id);
       return;
     }
-    if (command === "gf" || command === "mirror" || command === "px") {
+    if (
+      command === "gf" ||
+      command === "mirror" ||
+      command === "px" ||
+      command === "tg"
+    ) {
       await handleLinkCommand(
         deps,
         message,
         command,
-        command === "px" ? "pixeldrain" : "gofile",
+        command === "px"
+          ? "pixeldrain"
+          : command === "tg"
+            ? "telegram"
+            : "gofile",
         args,
         updateId,
       );
@@ -312,7 +327,8 @@ async function handleMessage(
         deps,
         message,
         "Usage: <code>/compress-gf &lt;link&gt; [-dump boot,vendor]</code>\n"
-          + "<code>/compress-px &lt;link&gt; [-dump boot,vendor]</code>",
+          + "<code>/compress-px &lt;link&gt; [-dump boot,vendor]</code>\n"
+          + "<code>/compress-tg &lt;link&gt; [-dump boot,vendor]</code>",
       );
       return;
     }
@@ -320,13 +336,19 @@ async function handleMessage(
       command === "compress-gf" ||
       command === "compress_gf" ||
       command === "compress-px" ||
-      command === "compress_px"
+      command === "compress_px" ||
+      command === "compress-tg" ||
+      command === "compress_tg"
     ) {
       await handleLinkCommand(
         deps,
         message,
         command,
-        command.endsWith("px") ? "pixeldrain" : "gofile",
+        command.endsWith("px")
+          ? "pixeldrain"
+          : command.endsWith("tg")
+            ? "telegram"
+            : "gofile",
         args,
         updateId,
         true,
@@ -375,7 +397,7 @@ type InlineParse =
     }
   | {
       ok: false;
-      reason: "usage" | "dump_usage" | "invalid" | "too_long";
+      reason: "usage" | "dump_usage" | "invalid" | "too_long" | "telegram";
       host: InlineHost;
       command?: string;
       message?: string;
@@ -393,6 +415,13 @@ function parseInlineQuery(text: string): InlineParse {
     const match = /^\/([A-Za-z0-9_-]+)(?:@[A-Za-z0-9_]+)?$/.exec(tokens[0]);
     if (!match) return { ok: false, reason: "usage", host };
     command = match[1].toLowerCase();
+    if (
+      command === "tg" ||
+      command === "compress-tg" ||
+      command === "compress_tg"
+    ) {
+      return { ok: false, reason: "telegram", host };
+    }
     if (
       command !== "gf" &&
       command !== "mirror" &&
@@ -473,6 +502,13 @@ function inlineErrorText(parsed: Extract<InlineParse, { ok: false }>): string {
     return htmlEscape(parsed.message || "Invalid dump partition.");
   }
   if (parsed.reason === "dump_usage") return renderDumpUsage("gf");
+  if (parsed.reason === "telegram") {
+    return (
+      "Telegram uploads need a real chat, so <code>/tg</code> and " +
+      "<code>/compress-tg</code> do not work in inline mode. Send the command " +
+      "as a normal message in the private chat instead."
+    );
+  }
   if (parsed.reason === "too_long") {
     const command = parsed.command || "gf";
     return (
@@ -511,15 +547,22 @@ async function handleInlineQuery(
   const parsed = parseInlineQuery(query.query);
   if (!parsed.ok) {
     const tooLong = parsed.reason === "too_long";
+    const telegram = parsed.reason === "telegram";
     await deps.tg.answerInlineQuery(
       query.id,
       [
         inlineResult(
-          tooLong ? "too_long" : "usage",
-          tooLong ? "Inline query too long" : "Usage: /gf <link>",
+          tooLong ? "too_long" : telegram ? "telegram" : "usage",
+          tooLong
+            ? "Inline query too long"
+            : telegram
+              ? "Telegram uploads need a chat"
+              : "Usage: /gf <link>",
           tooLong
             ? "Send the command as a normal message in the private chat"
-            : "Example: /gf https://example.com/file.zip",
+            : telegram
+              ? "Send /tg as a normal message instead"
+              : "Example: /gf https://example.com/file.zip",
           inlineErrorText(parsed),
         ),
       ],
@@ -784,10 +827,11 @@ async function submitInlineJob(
   await dispatchReservedJob(deps, job);
 }
 
-async function handleLinkCommand(  deps: HandlerDeps,
+async function handleLinkCommand(
+  deps: HandlerDeps,
   message: TgMessage,
   command: string,
-  host: "gofile" | "pixeldrain",
+  host: Host,
   args: string[],
   updateId: number,
   compress = false,
@@ -861,7 +905,7 @@ async function mirrorAttachment(
     message: TgMessage;
     replied: TgMessage;
     attachment: TgFile;
-    host: "gofile" | "pixeldrain";
+    host: Host;
     dumpPartitions: string[];
     compress: boolean;
   },
@@ -877,12 +921,26 @@ async function mirrorAttachment(
       document.mime_type === "application/x-bittorrent" ||
       document.mime_type === "application/x-bittorrent; charset=utf-8";
     if (isTorrent) {
-      if (document.file_size && document.file_size > TELEGRAM_FILE_LIMIT) {
+      const mtprotoReady = mtprotoConfigured(deps.config);
+      if (
+        document.file_size &&
+        document.file_size > TELEGRAM_FILE_LIMIT &&
+        !mtprotoReady
+      ) {
         await reply(
           deps,
           message,
           "Telegram only lets bots download files up to 20 MB. "
-            + "Send a direct link to a larger .torrent file instead.",
+            + "Add TELEGRAM_API_ID and TELEGRAM_API_HASH to raise the limit "
+            + "to 2 GB, or send a direct link to a larger .torrent file instead.",
+        );
+        return;
+      }
+      if (document.file_size && document.file_size > MT_PROTO_FILE_LIMIT) {
+        await reply(
+          deps,
+          message,
+          "Telegram bots can download files up to 2 GB over MTProto.",
         );
         return;
       }
@@ -900,6 +958,8 @@ async function mirrorAttachment(
         fileId: document.file_id,
         fileName: filename,
         fileSize: document.file_size || null,
+        fileChatId: replied.chat.id,
+        fileMessageId: replied.message_id,
         host,
         dumpPartitions,
         compress,
@@ -909,12 +969,22 @@ async function mirrorAttachment(
   }
 
   const size = attachment.file_size || null;
-  if (size && size > TELEGRAM_FILE_LIMIT) {
+  const mtprotoReady = mtprotoConfigured(deps.config);
+  if (size && size > TELEGRAM_FILE_LIMIT && !mtprotoReady) {
     await reply(
       deps,
       message,
       "Telegram only lets bots download files up to 20 MB. "
-        + "Send a direct link to a larger file instead.",
+        + "Add TELEGRAM_API_ID and TELEGRAM_API_HASH to raise the limit to "
+        + "2 GB, or send a direct link to a larger file instead.",
+    );
+    return;
+  }
+  if (size && size > MT_PROTO_FILE_LIMIT) {
+    await reply(
+      deps,
+      message,
+      "Telegram bots can download files up to 2 GB over MTProto.",
     );
     return;
   }
@@ -941,6 +1011,8 @@ async function mirrorAttachment(
     fileId: attachment.file_id,
     fileName: filename,
     fileSize: size,
+    fileChatId: replied.chat.id,
+    fileMessageId: replied.message_id,
     host,
     dumpPartitions,
     compress,
@@ -958,7 +1030,9 @@ async function submitJob(
     fileId?: string | null;
     fileName?: string | null;
     fileSize?: number | null;
-    host: "gofile" | "pixeldrain";
+    fileChatId?: number | null;
+    fileMessageId?: number | null;
+    host: Host;
     dumpPartitions: string[];
     compress: boolean;
   },
@@ -980,6 +1054,8 @@ async function submitJob(
     fileId: options.fileId ?? null,
     fileName: options.fileName ?? null,
     fileSize: options.fileSize ?? null,
+    fileChatId: options.fileChatId ?? null,
+    fileMessageId: options.fileMessageId ?? null,
   };
 
   let reserved: { job: JobRecord; created: boolean };

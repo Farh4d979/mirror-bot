@@ -50,7 +50,7 @@ def test_telegram_file_is_uploaded_without_resolving(tmp_path, monkeypatch):
             assert path.read_bytes() == b"pdf-data"
             return UploadResult(url="https://gofile.io/d/telegram", host="Gofile")
 
-    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg: FakeUploader())
+    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg, **kwargs: FakeUploader())
 
     job = new_job(
         user_id=1,
@@ -94,7 +94,7 @@ def test_torrent_file_pipeline_uses_local_torrent_kind(tmp_path, monkeypatch):
         path.write_bytes(b"data")
         return DownloadResult(path=path, size=4)
 
-    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg: FakeUploader())
+    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg, **kwargs: FakeUploader())
     monkeypatch.setattr(jobs_module.Downloader, "download", fake_download)
 
     job = new_job(
@@ -184,7 +184,7 @@ def test_dump_pipeline_uploads_each_partition(tmp_path, monkeypatch):
             sources=["super.img"],
         )
 
-    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg: FakeUploader())
+    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg, **kwargs: FakeUploader())
     monkeypatch.setattr(jobs_module, "extract_partitions", fake_extract)
 
     job = new_job(
@@ -240,7 +240,7 @@ def test_compress_pipeline_uploads_one_archive(tmp_path, monkeypatch):
             sha256="a" * 64,
         )
 
-    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg: FakeUploader())
+    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg, **kwargs: FakeUploader())
     monkeypatch.setattr(jobs_module, "compress_to_7z", fake_compress)
 
     job = new_job(
@@ -308,7 +308,7 @@ def test_compress_dump_pipeline_archives_all_partitions(tmp_path, monkeypatch):
             sha256="b" * 64,
         )
 
-    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg: FakeUploader())
+    monkeypatch.setattr(jobs_module, "get_uploader", lambda host, cfg, **kwargs: FakeUploader())
     monkeypatch.setattr(jobs_module, "extract_partitions", fake_extract)
     monkeypatch.setattr(jobs_module, "compress_to_7z", fake_compress)
 

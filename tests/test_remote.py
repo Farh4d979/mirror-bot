@@ -101,6 +101,8 @@ def test_build_payload_carries_the_worker_settings(tmp_path):
         "ytdlp_format": "best",
         "gofile_token": "gofile-token",
         "pixeldrain_api_key": "pixeldrain-key",
+        "telegram_api_id": None,
+        "telegram_api_hash": None,
     }
 
 
@@ -177,6 +179,8 @@ def test_dispatch_encrypts_the_payload_and_tracks_the_run(tmp_path):
             "host": "gofile",
             "dump_partitions": [],
             "compress": False,
+            "telegram_chat_id": None,
+            "telegram_message_id": None,
             "message_id": 99,
             "inline_message_id": "",
             "run_id": 4242,

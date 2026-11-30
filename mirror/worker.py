@@ -17,12 +17,13 @@ from typing import Any
 
 from .config import Settings, load_settings
 from .dumper import normalize_partitions
-from .errors import DumpError, JobCancelled, JobTimeout, MirrorError
+from .errors import DownloadError, DumpError, JobCancelled, JobTimeout, MirrorError
 from .jobs import Job, JobManager
 from .remote import PAYLOAD_VERSION, RemoteJobError, decrypt_payload
 from .render import render_final, render_job
 from .telegram_api import TelegramAPI, TelegramAPIError
-from .utils import sanitize_filename
+from .utils import human_size, sanitize_filename
+from . import telegram_mtproto
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,17 @@ def _settings_from_payload(
             api_key = str(raw["pixeldrain_api_key"] or "").strip()
             if api_key:
                 changes["pixeldrain_api_key"] = api_key
+        if "telegram_api_id" in raw:
+            raw_id = raw["telegram_api_id"]
+            if raw_id not in (None, "", 0, "0"):
+                api_id = int(raw_id)
+                if api_id <= 0:
+                    raise ValueError
+                changes["telegram_api_id"] = api_id
+        if "telegram_api_hash" in raw:
+            api_hash = str(raw["telegram_api_hash"] or "").strip()
+            if api_hash:
+                changes["telegram_api_hash"] = api_hash
     except (TypeError, ValueError) as exc:
         raise RemoteJobError("The job payload has invalid settings.") from exc
     return replace(settings, **changes)
@@ -131,6 +143,16 @@ def job_from_payload(
     if file_size is not None and file_size < 0:
         file_size = None
 
+    def _optional_int(name: str) -> int | None:
+        try:
+            value = payload.get(name)
+            return int(value) if value not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+
+    telegram_chat_id = _optional_int("telegram_chat_id")
+    telegram_message_id = _optional_int("telegram_message_id")
+
     raw_compress = payload.get("compress", False)
     if not isinstance(raw_compress, bool):
         raise RemoteJobError("The job payload has an invalid compression flag.")
@@ -145,6 +167,8 @@ def job_from_payload(
         user_name=str(payload.get("user_name") or ""),
         source_kind=source_kind,
         telegram_file_id=file_id,
+        telegram_chat_id=telegram_chat_id,
+        telegram_message_id=telegram_message_id,
         inline_message_id=inline_message_id,
         status="running",
         stage="resolving",
@@ -176,8 +200,13 @@ class ProgressReporter:
         self.interval = interval
         self.last_edit = 0.0
         self.last_text = ""
+        self._lock = threading.Lock()
 
     def __call__(self, *, force: bool = False) -> None:
+        with self._lock:
+            self._edit(force=force)
+
+    def _edit(self, *, force: bool = False) -> None:
         text = render_job(self.job)
         if text == self.last_text:
             return
@@ -270,15 +299,70 @@ def _download_telegram_source(
     path = folder / name
     job.update(stage="resolving", detail=f"Downloading {name} from Telegram…")
     reporter(force=True)
-    limit = settings.max_file_size or TELEGRAM_FILE_LIMIT
-    api.download_file(
-        job.telegram_file_id or "",
-        path,
-        max_size=limit,
-        cancel=job.cancel,
+
+    mtproto_ready = (
+        telegram_mtproto.configured(settings)
+        and job.telegram_chat_id is not None
+        and job.telegram_message_id is not None
     )
+    if mtproto_ready:
+        job.update(stage="downloading", percent=0.0)
+
+        def on_progress(current: int, total: int) -> None:
+            detail = (
+                f"Downloaded {human_size(current)} / {human_size(total)}"
+                if total
+                else f"Downloaded {human_size(current)}"
+            )
+            job.update(
+                stage="downloading",
+                percent=(current / total * 100.0) if total else None,
+                detail=detail,
+            )
+
+        path = telegram_mtproto.download_message(
+            settings=settings,
+            chat_id=int(job.telegram_chat_id),
+            message_id=int(job.telegram_message_id),
+            destination=path,
+            progress=on_progress,
+            cancel=job.cancel,
+            max_size=settings.max_file_size or telegram_mtproto.MTProto_FILE_LIMIT,
+        )
+    else:
+        limit = settings.max_file_size or TELEGRAM_FILE_LIMIT
+        limit = min(limit, TELEGRAM_FILE_LIMIT)
+        if job.file_size and job.file_size > limit:
+            raise DownloadError(
+                "That Telegram file is larger than the Bot API's 20 MB download "
+                "limit. Add TELEGRAM_API_ID and TELEGRAM_API_HASH to the worker "
+                "to download up to 2 GB over MTProto."
+            )
+        job.update(stage="downloading", percent=0.0)
+        try:
+            api.download_file(
+                job.telegram_file_id or "",
+                path,
+                max_size=limit,
+                cancel=job.cancel,
+            )
+        except TelegramAPIError as exc:
+            if "too big" in str(exc).lower():
+                raise DownloadError(
+                    "That Telegram file is larger than the Bot API's 20 MB "
+                    "download limit. Add TELEGRAM_API_ID and TELEGRAM_API_HASH "
+                    "to the worker to download up to 2 GB over MTProto."
+                ) from exc
+            raise
+
     size = path.stat().st_size
-    job.update(local_path=path, file_name=name, file_size=size)
+    job.update(
+        local_path=path,
+        file_name=name,
+        file_size=size,
+        percent=100.0,
+        detail=f"Downloaded {human_size(size)} from Telegram.",
+    )
     reporter(force=True)
 
 
@@ -305,10 +389,10 @@ def _run_job(
     )
 
     try:
+        monitor_thread.start()
         if job.source_kind in {"telegram_file", "torrent_file"}:
             _download_telegram_source(api, job, settings, reporter)
 
-        monitor_thread.start()
         manager._pipeline(job)
         job.update(status="done", stage="done", percent=100.0, detail="")
         exit_code = 0

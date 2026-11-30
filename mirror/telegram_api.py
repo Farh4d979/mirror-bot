@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import quote
 
 import requests
@@ -16,10 +16,49 @@ from .utils import CancelToken
 logger = logging.getLogger(__name__)
 
 API_ROOT = "https://api.telegram.org"
+TELEGRAM_BOT_UPLOAD_LIMIT = 50 * 1024 * 1024
 
 
 class TelegramAPIError(RuntimeError):
     """A Telegram Bot API call failed."""
+
+
+class _ProgressFile:
+    """A file wrapper that reports upload progress as requests reads it."""
+
+    def __init__(
+        self,
+        path: Path,
+        size: int,
+        progress: Optional[Callable[[int, int], None]],
+        cancel: Optional[CancelToken],
+    ) -> None:
+        self._handle = path.open("rb")
+        self._size = size
+        self._progress = progress
+        self._cancel = cancel
+        self._read = 0
+
+    def read(self, amount: int = -1) -> bytes:
+        if self._cancel is not None:
+            self._cancel.check()
+        chunk = self._handle.read(amount)
+        self._read += len(chunk)
+        if self._progress is not None:
+            self._progress(self._read, self._size)
+        return chunk
+
+    def __len__(self) -> int:
+        return self._size
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        return self._handle.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._handle.tell()
+
+    def close(self) -> None:
+        self._handle.close()
 
 
 class TelegramAPI:
@@ -178,6 +217,79 @@ class TelegramAPI:
         return True
 
     # -------------------------------------------------------------------- files
+    def send_document(
+        self,
+        chat_id: int,
+        path: Path,
+        *,
+        caption: str = "",
+        progress: Optional[Callable[[int, int], None]] = None,
+        cancel: Optional[CancelToken] = None,
+    ) -> int:
+        """Upload one file through the Bot API (50 MB maximum)."""
+        size = path.stat().st_size
+        if size <= 0:
+            raise TelegramAPIError("The file is empty.")
+        if size > TELEGRAM_BOT_UPLOAD_LIMIT:
+            raise TelegramAPIError(
+                "The Bot API can only upload files up to 50 MB."
+            )
+
+        params = {
+            "chat_id": chat_id,
+            "caption": caption[:1024],
+            "disable_notification": "true",
+        }
+        for attempt in range(2):
+            reader = _ProgressFile(path, size, progress, cancel)
+            try:
+                response = self._session.post(
+                    f"{self._api}/sendDocument",
+                    data=params,
+                    files={"document": (path.name, reader)},
+                    timeout=(30, 300),
+                )
+            except requests.RequestException as exc:
+                raise TelegramAPIError(
+                    f"Telegram upload failed ({type(exc).__name__})."
+                ) from exc
+            finally:
+                reader.close()
+
+            try:
+                data = response.json()
+            except ValueError as exc:
+                raise TelegramAPIError(
+                    f"Telegram returned HTTP {response.status_code} without JSON."
+                ) from exc
+
+            if response.status_code == 429 and attempt == 0:
+                retry_after = 1
+                try:
+                    retry_after = int(
+                        (data.get("parameters") or {}).get("retry_after") or 1
+                    )
+                except (TypeError, ValueError):
+                    pass
+                time.sleep(max(1, min(30, retry_after)))
+                continue
+
+            if not isinstance(data, dict) or not data.get("ok"):
+                description = ""
+                if isinstance(data, dict):
+                    description = str(data.get("description") or "")
+                raise TelegramAPIError(
+                    f"Telegram: {description or f'HTTP {response.status_code}'}"
+                )
+            result = data.get("result")
+            try:
+                return int(result["message_id"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise TelegramAPIError(
+                    "Telegram did not return a message id."
+                ) from exc
+        raise TelegramAPIError("Telegram rate limit did not clear.")
+
     def download_file(
         self,
         file_id: str,

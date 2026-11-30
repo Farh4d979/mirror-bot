@@ -9,7 +9,9 @@
 param(
     [string]$EnvFile,
     [string]$Token,
-    [string]$AllowedUserIds
+    [string]$AllowedUserIds,
+    [string]$TelegramApiId,
+    [string]$TelegramApiHash
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,6 +50,19 @@ function Set-EnvValue(
     }
 }
 
+function Get-EnvValue(
+    [System.Collections.Generic.List[string]]$Lines,
+    [string]$Key
+) {
+    $pattern = '^\s*' + [regex]::Escape($Key) + '\s*=(.*)$'
+    foreach ($line in $Lines) {
+        if ($line -match $pattern) {
+            return $Matches[1].Trim()
+        }
+    }
+    return ""
+}
+
 if (-not $PSBoundParameters.ContainsKey("Token")) {
     $Token = Read-Secret "BotFather token (input is hidden)"
 }
@@ -77,6 +92,25 @@ if ($AllowedUserIds) {
     $AllowedUserIds = $ids -join ","
 }
 
+if (-not $PSBoundParameters.ContainsKey("TelegramApiId") -and
+    -not $PSBoundParameters.ContainsKey("TelegramApiHash")) {
+    Write-Host ""
+    Write-Host "Optional: Kurigram/MTProto credentials raise Telegram transfers to 2 GB." -ForegroundColor Cyan
+    Write-Host "Create an application at https://my.telegram.org and copy its API ID and hash."
+    $TelegramApiId = Read-Host "Telegram API ID (blank = skip)"
+    if ($TelegramApiId) {
+        $TelegramApiHash = Read-Secret "Telegram API hash (input is hidden)"
+    }
+}
+$TelegramApiId = $TelegramApiId.Trim()
+$TelegramApiHash = $TelegramApiHash.Trim()
+if ($TelegramApiId -and $TelegramApiId -notmatch '^\d+$') {
+    throw "TELEGRAM_API_ID must be numeric."
+}
+if ([bool]$TelegramApiId -xor [bool]$TelegramApiHash) {
+    throw "Set both TelegramApiId and TelegramApiHash, or leave both empty."
+}
+
 if (Test-Path $EnvFile) {
     $source = [System.IO.File]::ReadAllLines($EnvFile)
 }
@@ -94,6 +128,10 @@ foreach ($line in $source) {
 }
 Set-EnvValue $lines "TELEGRAM_BOT_TOKEN" $Token
 Set-EnvValue $lines "ALLOWED_USER_IDS" $AllowedUserIds
+if ($TelegramApiId) {
+    Set-EnvValue $lines "TELEGRAM_API_ID" $TelegramApiId
+    Set-EnvValue $lines "TELEGRAM_API_HASH" $TelegramApiHash
+}
 
 $parent = Split-Path -Parent $EnvFile
 if ($parent -and -not (Test-Path $parent)) {
@@ -104,8 +142,12 @@ $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false
 
 Write-Host ""
 Write-Host "Saved $EnvFile." -ForegroundColor Green
+$savedApiId = if ($TelegramApiId) { $TelegramApiId } else { Get-EnvValue $lines "TELEGRAM_API_ID" }
+$savedApiHash = if ($TelegramApiHash) { $TelegramApiHash } else { Get-EnvValue $lines "TELEGRAM_API_HASH" }
 Write-Host "  TELEGRAM_BOT_TOKEN = (set, hidden)"
 Write-Host "  ALLOWED_USER_IDS   = $(if ($AllowedUserIds) { $AllowedUserIds } else { '(empty)' })"
+Write-Host "  TELEGRAM_API_ID    = $(if ($savedApiId) { $savedApiId } else { '(not set)' })"
+Write-Host "  TELEGRAM_API_HASH  = $(if ($savedApiHash) { '(set, hidden)' } else { '(not set)' })"
 if (-not $AllowedUserIds) {
     Write-Host "Warning: anyone who finds the bot can use it." -ForegroundColor Yellow
 }

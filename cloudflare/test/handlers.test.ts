@@ -41,6 +41,8 @@ function config(overrides: Partial<Config> = {}): Config {
     ytdlpFormat: "bv*+ba/b",
     gofileToken: "",
     pixeldrainApiKey: "",
+    telegramApiId: 0,
+    telegramApiHash: "",
     botUsername: "testbot",
     ...overrides,
   };
@@ -354,6 +356,24 @@ describe("Telegram link jobs", () => {
     expect((await payloadOf(gh, 1)).host).toBe("gofile");
   });
 
+  it("routes /tg and /compress-tg to the Telegram destination", async () => {
+    const { deps, gh } = makeDeps();
+    await handleUpdate(deps, update(message({ text: "/tg https://example.com/a.bin" })));
+    await handleUpdate(
+      deps,
+      update(message({ message_id: 2, text: "/compress-tg https://example.com/b.bin" }), 2),
+    );
+
+    expect(await payloadOf(gh, 0)).toMatchObject({
+      host: "telegram",
+      compress: false,
+    });
+    expect(await payloadOf(gh, 1)).toMatchObject({
+      host: "telegram",
+      compress: true,
+    });
+  });
+
   it("passes -dump partitions to the worker", async () => {
     const { deps, gh } = makeDeps();
     await handleUpdate(
@@ -497,6 +517,55 @@ describe("Telegram attachment replies", () => {
 
     expect(gh.dispatched).toHaveLength(0);
     expect(tg.sent.at(-1)?.text).toContain("20 MB");
+  });
+
+  it("dispatches large replied files with MTProto coordinates", async () => {
+    const { deps, gh } = makeDeps({
+      telegramApiId: 123,
+      telegramApiHash: "hash",
+    });
+    const replied = message({
+      message_id: 2,
+      text: undefined,
+      document: {
+        file_id: "big",
+        file_unique_id: "big",
+        file_name: "big.bin",
+        file_size: 21 * 1024 * 1024,
+      },
+    });
+    const command = message({ message_id: 3, text: "/tg", reply_to_message: replied });
+    await handleUpdate(deps, update(command));
+
+    expect(await payloadOf(gh)).toMatchObject({
+      host: "telegram",
+      source_kind: "telegram_file",
+      file_id: "big",
+      file_size: 21 * 1024 * 1024,
+      telegram_chat_id: 1,
+      telegram_message_id: 2,
+    });
+  });
+
+  it("rejects /tg in inline mode with chat guidance", async () => {
+    const { deps, tg } = makeDeps();
+    await handleUpdate(deps, {
+      update_id: 1,
+      inline_query: {
+        id: "inline-1",
+        from: user,
+        query: "/tg https://example.com/a.bin",
+        offset: "",
+      },
+    });
+
+    const text = String(
+      (tg.inlineAnswers.at(-1)?.results[0]?.input_message_content as {
+        message_text?: string;
+      })?.message_text,
+    );
+    expect(text).toContain("real chat");
+    expect(text).toContain("normal message");
   });
 });
 
