@@ -495,6 +495,8 @@ Compression needs [7-Zip](https://www.7-zip.org/) just like `-dump`. It runs in 
 
 The same pair also raises the size limit for replied files used with `/gf`, `/px`, and their `/compress-*` variants.
 
+Linux GitHub Actions workers install `tgcrypto` automatically to accelerate MTProto encryption. The Windows venv stays on Kurigram's pure-Python fallback because TgCrypto has no Python 3.12 wheel for Windows.
+
 ## Supported links
 
 | Source | Support |
