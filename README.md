@@ -489,6 +489,12 @@ Add `-dump` to compress the extracted partitions instead of the original downloa
 
 Compression needs [7-Zip](https://www.7-zip.org/) just like `-dump`. It runs in the shared job pipeline, so the PC fallback, GitHub Actions workers, and Docker image behave the same. The archive is created inside the job's temporary directory and is removed with it. Password protection is not supported.
 
+### Telegram transfers (`/tg`)
+
+`/tg <link>` (or a reply to a file with `/tg`) sends the result back to the same chat instead of uploading it to a file host. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` from [my.telegram.org](https://my.telegram.org) to use Kurigram/MTProto, which handles downloads and uploads up to 2 GB. No user session is created: the bot authenticates with its existing bot token. Without the pair, the bot falls back to the Bot API, so replied files are limited to 20 MB and uploads to 50 MB. `/tg` and `/compress-tg` are rejected in inline mode because the destination chat is unknown.
+
+The same pair also raises the size limit for replied files used with `/gf`, `/px`, and their `/compress-*` variants.
+
 ## Supported links
 
 | Source | Support |
@@ -574,7 +580,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 pytest -q
 ```
 
-The tests cover URL/filename handling, the HTML download-button resolver, Gofile and Pixeldrain resolution and uploads with mocked HTTP responses, command parsing, the downloader's header and file-collection logic, encrypted remote payloads, run tracking/cancellation, and the Actions worker's payload validation and Telegram card delivery.
+The tests cover URL/filename handling, the HTML download-button resolver, Gofile and Pixeldrain resolution and uploads with mocked HTTP responses, command parsing, the downloader's header and file-collection logic, encrypted remote payloads, run tracking/cancellation, the Actions worker's payload validation and Telegram card delivery, and the MTProto/Telegram upload fallbacks.
 
 The Cloudflare Worker has its own suite:
 
