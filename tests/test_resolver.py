@@ -157,6 +157,54 @@ def test_google_drive_folder_is_rejected_with_guidance():
         resolver.resolve("https://drive.google.com/drive/folders/abc123")
 
 
+def test_sourceforge_file_is_rewritten_to_a_mirror_direct_url():
+    resolver = Resolver(allow_private_urls=True)
+    direct = resolver._special_url(
+        "https://sourceforge.net/projects/sevenzip/files/7-Zip/24.09/7z2409-x64.exe/download"
+    )
+    assert direct == (
+        "https://downloads.sourceforge.net/project/sevenzip/7-Zip/24.09/7z2409-x64.exe?viasf=1"
+    )
+
+    latest = resolver._special_url(
+        "https://sourceforge.net/projects/sevenzip/files/latest/download"
+    )
+    assert latest == "https://sourceforge.net/projects/sevenzip/files/latest/download"
+
+
+def test_sourceforge_project_and_folder_pages_get_guidance():
+    resolver = Resolver(allow_private_urls=True)
+    with pytest.raises(ResolutionError, match="project page"):
+        resolver._special_url("https://sourceforge.net/projects/sevenzip/")
+    with pytest.raises(ResolutionError, match="folder"):
+        resolver._special_url("https://sourceforge.net/projects/sevenzip/files/7-Zip/24.09/")
+
+
+def test_sourceforge_uses_wget_user_agent():
+    seen = {}
+
+    class Session(FakeSession):
+        def get(self, url, **kwargs):
+            seen["url"] = url
+            seen["headers"] = kwargs.get("headers")
+            return FakeResponse(
+                url=url,
+                headers={
+                    "content-type": "application/octet-stream",
+                    "content-length": "10",
+                    "content-disposition": 'attachment; filename="file.exe"',
+                },
+            )
+
+    resolver = Resolver(session=Session())
+    link = resolver.resolve(
+        "https://sourceforge.net/projects/sevenzip/files/7-Zip/24.09/7z2409-x64.exe"
+    )
+    assert seen["headers"]["User-Agent"] == "Wget/1.21.4"
+    assert link.filename == "file.exe"
+    assert link.size == 10
+
+
 def test_special_urls():
     resolver = Resolver(allow_private_urls=True)
     pixel = resolver._special_url("https://pixeldrain.com/u/abcd1234")

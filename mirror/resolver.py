@@ -149,6 +149,18 @@ GALLERY_HOSTS = frozenset(
 
 MEGA_HOSTS = frozenset({"mega.nz", "mega.co.nz", "mega.io"})
 
+SOURCEFORGE_HOSTS = frozenset(
+    {
+        "sourceforge.net",
+        "downloads.sourceforge.net",
+        "master.dl.sourceforge.net",
+    }
+)
+
+# SourceForge's Cloudflare edge blocks browser-like agents on the file page with
+# HTTP 403, but lets wget-style clients through to the selected mirror.
+SOURCEFORGE_USER_AGENT = "Wget/1.21.4"
+
 TORRENT_TYPES = {"application/x-bittorrent", "application/x-bittorrent; charset=utf-8"}
 HTML_TYPES = {"text/html", "application/xhtml+xml"}
 
@@ -230,6 +242,7 @@ class Resolver:
         url = self._special_url(url)
         host = (urlparse(url).hostname or "").lower().removeprefix("www.")
         is_pixeldrain = _is_pixeldrain_url(url)
+        is_sourceforge = _is_sourceforge_url(url)
         if VIDEO_SITE.search(host):
             return ResolvedLink(
                 url=url,
@@ -242,12 +255,15 @@ class Resolver:
             raise ResolutionError("Too many redirect pages while looking for the file.")
 
         try:
+            headers = self._pixeldrain_auth(url) or None
+            if is_sourceforge:
+                headers = {"User-Agent": SOURCEFORGE_USER_AGENT, **(headers or {})}
             response = self.session.get(
                 url,
                 stream=True,
                 allow_redirects=True,
                 timeout=self.timeout,
-                headers=self._pixeldrain_auth(url) or None,
+                headers=headers,
             )
         except requests.RequestException as exc:
             raise ResolutionError(f"Could not open that link: {exc}") from exc
@@ -257,6 +273,12 @@ class Resolver:
             if status >= 400:
                 if is_pixeldrain:
                     raise NoFallbackResolutionError(_pixeldrain_error_message(response, status))
+                if is_sourceforge:
+                    raise NoFallbackResolutionError(
+                        f"SourceForge returned HTTP {status}. Check that the project and "
+                        "file path exist, or open the file page in a browser and copy its "
+                        "download link."
+                    )
                 raise ResolutionError(f"The server returned HTTP {status} for that link.")
 
             content_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
@@ -338,6 +360,39 @@ class Resolver:
         host = (parsed.hostname or "").lower().removeprefix("www.")
         path = parsed.path
         query = parse_qs(parsed.query)
+
+        if host in SOURCEFORGE_HOSTS:
+            # SourceForge's file pages only redirect to a mirror for non-browser
+            # clients; the resolver sends a wget-style UA for that request.
+            if host != "sourceforge.net":
+                return url
+            match = re.match(
+                r"^/projects?/(?P<project>[^/]+)(?:/files/(?P<path>.*))?/?$",
+                path,
+            )
+            if match:
+                project = quote(match.group("project"), safe="")
+                raw_path = match.group("path") or ""
+                file_path = raw_path.strip("/")
+                if not file_path:
+                    raise ResolutionError(
+                        "That is a SourceForge project page. Share a file link, or use "
+                        "https://sourceforge.net/projects/<project>/files/latest/download."
+                    )
+                if file_path in {"latest", "latest/download"}:
+                    return (
+                        f"https://sourceforge.net/projects/{project}/files/latest/download"
+                    )
+                if raw_path.endswith("/"):
+                    raise ResolutionError(
+                        "That is a SourceForge folder. Share a file link instead."
+                    )
+                if file_path.endswith("/download"):
+                    file_path = file_path[: -len("/download")]
+                return (
+                    f"https://downloads.sourceforge.net/project/{project}/{file_path}"
+                    "?viasf=1"
+                )
 
         if host == "github.com":
             match = re.match(r"^/([^/]+)/([^/]+)/releases(?:/latest|/tag/([^/]+))?/?$", path)
@@ -831,6 +886,11 @@ def _is_mega_url(url: str) -> bool:
 def _is_gdrive_url(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower().removeprefix("www.")
     return host in {"drive.google.com", "docs.google.com"}
+
+
+def _is_sourceforge_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    return host in SOURCEFORGE_HOSTS or host.endswith(".dl.sourceforge.net")
 
 
 def _is_gdrive_folder(url: str) -> bool:

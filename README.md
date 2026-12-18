@@ -24,7 +24,7 @@ Telegram link / replied file
 
 - Direct HTTP/HTTPS downloads with aria2c multi-connection downloading.
 - "Download button" pages: scans links, buttons, `data-*` URLs, meta refresh, embedded video/audio, JSON-LD and common JavaScript redirects.
-- Special handling for Google Drive files through gdown, Dropbox, Pixeldrain links, Gofile share links, MediaFire-style buttons, and GitHub releases.
+- Special handling for Google Drive files through gdown, Dropbox, Pixeldrain links, Gofile share links, SourceForge mirror redirects, MediaFire-style buttons, and GitHub releases.
 - Video sites through yt-dlp (YouTube, Vimeo, TikTok, X/Twitter, Reddit, etc.).
 - Image galleries through gallery-dl (Pixiv, Danbooru, Gelbooru, Imgur albums, DeviantArt, Flickr, ArtStation, Tumblr, Reddit image posts, and many more).
 - Public MEGA file and folder links through megatools (`megadl`). The progress card shows the bytes written so far, even though megadl's own progress output is disabled.
@@ -509,7 +509,8 @@ Linux GitHub Actions workers install `tgcrypto` automatically to accelerate MTPr
 | Dropbox share links | ✅ `dl=1` |
 | Pixeldrain file links (`pixeldrain.com/u/...`) | ✅ direct API URL, authenticated when `PIXELDRAIN_API_KEY` is set |
 | Gofile share links (`gofile.io/d/...`) | ✅ Gofile API, guest token, folders supported |
-| MediaFire / SourceForge / similar pages | ✅ when the download link is in the HTML |
+| SourceForge files (`sourceforge.net/projects/.../files/...`) | ✅ mirror redirect (`?viasf=1`); `latest/download` follows the newest file |
+| MediaFire / similar pages | ✅ when the download link is in the HTML |
 | YouTube, Vimeo, TikTok, X, Reddit, etc. | ✅ yt-dlp |
 | Image galleries: Pixiv, Danbooru, Gelbooru, Imgur albums, DeviantArt, Flickr, ArtStation, Tumblr | ✅ gallery-dl |
 | Public MEGA file and folder links | ✅ megatools (`megadl`) |
