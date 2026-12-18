@@ -138,14 +138,27 @@ def test_extract_candidates_ignores_javascript_links():
     assert candidates == []
 
 
+def test_google_drive_file_uses_the_gdown_path():
+    resolver = Resolver(allow_private_urls=True)
+    for url in (
+        "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing",
+        "https://drive.google.com/uc?id=1AbCdEfGhIjKlMnOpQrStUvWxYz",
+        "https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit",
+    ):
+        link = resolver.resolve(url)
+        assert link.kind == "gdrive"
+        assert link.url == url
+        assert link.allow_ytdlp_fallback is False
+
+
+def test_google_drive_folder_is_rejected_with_guidance():
+    resolver = Resolver(allow_private_urls=True)
+    with pytest.raises(ResolutionError, match="folders are not supported"):
+        resolver.resolve("https://drive.google.com/drive/folders/abc123")
+
+
 def test_special_urls():
     resolver = Resolver(allow_private_urls=True)
-    drive = resolver._special_url(
-        "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing"
-    )
-    assert drive.startswith("https://drive.usercontent.google.com/download?id=")
-    assert "confirm=t" in drive
-
     pixel = resolver._special_url("https://pixeldrain.com/u/abcd1234")
     assert pixel == "https://pixeldrain.com/api/file/abcd1234?download"
 

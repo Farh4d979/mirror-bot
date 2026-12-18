@@ -160,7 +160,7 @@ class ResolvedLink:
     referer: Optional[str] = None
     content_type: Optional[str] = None
     size: Optional[int] = None
-    kind: str = "http"  # http | torrent | torrent_file | magnet | ytdlp | gallery | mega
+    kind: str = "http"  # http | torrent | torrent_file | magnet | ytdlp | gallery | mega | gdrive
     headers: Optional[dict[str, str]] = None
     parts: list[ResolvedLink] = field(default_factory=list)
     allow_ytdlp_fallback: bool = True
@@ -212,6 +212,13 @@ class Resolver:
 
         if _is_mega_url(url):
             return ResolvedLink(url=url, kind="mega", allow_ytdlp_fallback=False)
+
+        if _is_gdrive_url(url):
+            if _is_gdrive_folder(url):
+                raise ResolutionError(
+                    "Google Drive folders are not supported. Share a single file."
+                )
+            return ResolvedLink(url=url, kind="gdrive", allow_ytdlp_fallback=False)
 
         if _is_gallery_url(url):
             return ResolvedLink(url=url, kind="gallery", allow_ytdlp_fallback=False)
@@ -331,15 +338,6 @@ class Resolver:
         host = (parsed.hostname or "").lower().removeprefix("www.")
         path = parsed.path
         query = parse_qs(parsed.query)
-
-        if host == "drive.google.com":
-            match = re.search(r"/file/d/([A-Za-z0-9_-]{10,})", path)
-            file_id = match.group(1) if match else (query.get("id") or [None])[0]
-            if not file_id:
-                if "/drive/folders/" in path:
-                    raise ResolutionError("Google Drive folders are not supported. Share a single file.")
-                raise ResolutionError("Could not find a Google Drive file id in that link.")
-            return f"https://drive.usercontent.google.com/download?id={quote(file_id)}&export=download&confirm=t"
 
         if host == "github.com":
             match = re.match(r"^/([^/]+)/([^/]+)/releases(?:/latest|/tag/([^/]+))?/?$", path)
@@ -828,6 +826,17 @@ def _is_gallery_url(url: str) -> bool:
 def _is_mega_url(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower().removeprefix("www.")
     return host in MEGA_HOSTS
+
+
+def _is_gdrive_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    return host in {"drive.google.com", "docs.google.com"}
+
+
+def _is_gdrive_folder(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    return host == "drive.google.com" and "/folders/" in (parsed.path or "")
 
 
 def _is_pixeldrain_url(url: str) -> bool:

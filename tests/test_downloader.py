@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import responses
@@ -505,6 +506,63 @@ def test_gallery_without_gallery_dl_fails_clearly(tmp_path, monkeypatch):
             tmp_path,
             lambda percent, detail: None,
         )
+
+
+def test_gdrive_uses_gdown_with_progress_and_cancellation(tmp_path, monkeypatch):
+    downloader = Downloader(make_settings(tmp_path, max_file_size=0), CancelToken())
+    captured = {}
+    updates = []
+    dest = tmp_path / "drive"
+
+    def fake_download(**kwargs):
+        captured.update(kwargs)
+        path = dest / "file.bin"
+        path.write_bytes(b"x" * 100)
+        kwargs["progress"](100, 100)
+        return str(path)
+
+    monkeypatch.setitem(sys.modules, "gdown", SimpleNamespace(download=fake_download))
+    url = "https://drive.google.com/file/d/abc123/view"
+    result = downloader.download(
+        original_url=url,
+        link=ResolvedLink(url=url, kind="gdrive"),
+        dest=dest,
+        progress=lambda percent, detail: updates.append((percent, detail)),
+    )
+
+    assert result.path == dest / "file.bin"
+    assert result.size == 100
+    assert captured["url"] == url
+    assert captured["output"] == str(dest)
+    assert captured["quiet"] is True
+    assert captured["resume"] is True
+    assert captured["retries"] == 3
+    assert captured["use_cookies"] is False
+    assert captured["cancel"] is downloader.cancel.event
+    assert updates[-1][0] == 100.0
+
+
+def test_gdrive_wraps_gdown_failures(tmp_path, monkeypatch):
+    downloader = Downloader(make_settings(tmp_path), CancelToken())
+    dest = tmp_path / "drive"
+    dest.mkdir()
+
+    def fake_download(**kwargs):
+        raise RuntimeError("permission denied")
+
+    monkeypatch.setitem(sys.modules, "gdown", SimpleNamespace(download=fake_download))
+    with pytest.raises(DownloadError, match="Google Drive download failed: permission denied"):
+        downloader._gdrive("https://drive.google.com/file/d/abc123/view", dest, lambda *a: None)
+
+
+def test_gdrive_without_gdown_fails_clearly(tmp_path, monkeypatch):
+    downloader = Downloader(make_settings(tmp_path), CancelToken())
+    dest = tmp_path / "drive"
+    dest.mkdir()
+    monkeypatch.setitem(sys.modules, "gdown", None)
+
+    with pytest.raises(DownloadError, match="gdown"):
+        downloader._gdrive("https://drive.google.com/file/d/abc123/view", dest, lambda *a: None)
 
 
 def test_mega_uses_megadl(tmp_path, monkeypatch):

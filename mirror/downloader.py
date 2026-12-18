@@ -179,6 +179,8 @@ class Downloader:
             return self._gallery(link.url, dest, progress)
         if link.kind == "mega":
             return self._mega(link.url, dest, progress)
+        if link.kind == "gdrive":
+            return self._gdrive(link.url, dest, progress)
 
         if link.parts:
             return self._download_parts(link, dest, progress)
@@ -670,6 +672,65 @@ class Downloader:
                 f"{human_size(self.max_size)} limit."
             )
         return result
+
+    def _gdrive(self, url: str, dest: Path, progress: ProgressCB) -> DownloadResult:
+        try:
+            import gdown
+        except ImportError as exc:
+            raise DownloadError(
+                "Google Drive links need gdown. Install it with `pip install gdown` "
+                "(it is in requirements.txt) and restart the bot."
+            ) from exc
+
+        logger.info("Starting Google Drive download")
+        progress(None, "Preparing Google Drive download…")
+        meter = SpeedMeter()
+        started = False
+
+        def on_progress(downloaded: int, total: Optional[int]) -> None:
+            self.cancel.check()
+            nonlocal started
+            if not started:
+                meter.reset()
+                started = True
+            percent = downloaded / total * 100 if total else None
+            speed, eta = meter.update(downloaded, total)
+            progress(percent, format_progress(downloaded, total, speed, eta))
+
+        try:
+            result = gdown.download(
+                url=url,
+                output=str(dest),
+                quiet=True,
+                resume=True,
+                retries=3,
+                timeout=(30, 120),
+                use_cookies=False,
+                user_agent=USER_AGENT,
+                progress=on_progress,
+                cancel=self.cancel.event,
+            )
+        except (JobCancelled, JobTimeout):
+            raise
+        except Exception as exc:  # gdown raises its own errors plus requests errors
+            self.cancel.check()
+            message = str(exc).strip() or exc.__class__.__name__
+            raise DownloadError(f"Google Drive download failed: {message[:400]}") from exc
+
+        if not isinstance(result, str) or not result:
+            raise DownloadError("Google Drive returned no downloadable file.")
+
+        path = Path(result)
+        if path.is_file():
+            downloaded = DownloadResult(path=path, size=path.stat().st_size)
+        else:
+            downloaded = self._collect(dest)
+        if exceeds_limit(downloaded.size, self.max_size):
+            raise FileTooLarge(
+                f"The Google Drive file is {human_size(downloaded.size)}, above the "
+                f"{human_size(self.max_size)} limit."
+            )
+        return downloaded
 
     def _run_tool(
         self,

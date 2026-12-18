@@ -24,7 +24,7 @@ Telegram link / replied file
 
 - Direct HTTP/HTTPS downloads with aria2c multi-connection downloading.
 - "Download button" pages: scans links, buttons, `data-*` URLs, meta refresh, embedded video/audio, JSON-LD and common JavaScript redirects.
-- Special handling for Google Drive single files, Dropbox, Pixeldrain links, Gofile share links, MediaFire-style buttons, and GitHub releases.
+- Special handling for Google Drive files through gdown, Dropbox, Pixeldrain links, Gofile share links, MediaFire-style buttons, and GitHub releases.
 - Video sites through yt-dlp (YouTube, Vimeo, TikTok, X/Twitter, Reddit, etc.).
 - Image galleries through gallery-dl (Pixiv, Danbooru, Gelbooru, Imgur albums, DeviantArt, Flickr, ArtStation, Tumblr, Reddit image posts, and many more).
 - Public MEGA file and folder links through megatools (`megadl`). The progress card shows the bytes written so far, even though megadl's own progress output is disabled.
@@ -311,7 +311,7 @@ Actions busy indefinitely.
 
 ## Local setup
 
-Requirements: Python 3.10+ (3.12 recommended), [aria2](https://aria2.github.io/) and ffmpeg. Without aria2, direct HTTP downloads still work through Python, but torrents/magnets do not. MEGA links additionally need megatools (`megadl`, or the newer Windows `megatools.exe`). `-dump` extraction needs [payload-dumper-go](https://github.com/ssut/payload-dumper-go/releases) and [7-Zip](https://www.7-zip.org/) for `.7z`/`.rar` ROMs; `/compress-gf`, `/compress-px`, and `/compress-tg` also need 7-Zip. gallery-dl, yt-dlp, and Kurigram are installed from `requirements.txt`. Kurigram/MTProto is optional: add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` to `.env` to raise Telegram downloads and `/tg` uploads to 2 GB.
+Requirements: Python 3.10+ (3.12 recommended), [aria2](https://aria2.github.io/) and ffmpeg. Without aria2, direct HTTP downloads still work through Python, but torrents/magnets do not. MEGA links additionally need megatools (`megadl`, or the newer Windows `megatools.exe`). `-dump` extraction needs [payload-dumper-go](https://github.com/ssut/payload-dumper-go/releases) and [7-Zip](https://www.7-zip.org/) for `.7z`/`.rar` ROMs; `/compress-gf`, `/compress-px`, and `/compress-tg` also need 7-Zip. gallery-dl, gdown, yt-dlp, and Kurigram are installed from `requirements.txt`. Kurigram/MTProto is optional: add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` to `.env` to raise Telegram downloads and `/tg` uploads to 2 GB.
 
 On Windows, the setup script installs aria2, ffmpeg, 7-Zip, megatools,
 payload-dumper-go, creates `.venv`, and installs the Python dependencies:
@@ -505,7 +505,7 @@ Linux GitHub Actions workers install `tgcrypto` automatically to accelerate MTPr
 | Telegram files replied to with `/gf`, `/px`, or `/tg` (documents, photos, video, audio, voice, stickers) | ✅ direct upload, ≤20 MB (≤2 GB with MTProto) |
 | Pages with a Download button | ✅ heuristic resolver |
 | GitHub releases | ✅ GitHub API picks the first asset |
-| Google Drive single files | ✅ converted to a direct download URL |
+| Google Drive single files | ✅ gdown (confirmation page, quota errors, resume) |
 | Dropbox share links | ✅ `dl=1` |
 | Pixeldrain file links (`pixeldrain.com/u/...`) | ✅ direct API URL, authenticated when `PIXELDRAIN_API_KEY` is set |
 | Gofile share links (`gofile.io/d/...`) | ✅ Gofile API, guest token, folders supported |
