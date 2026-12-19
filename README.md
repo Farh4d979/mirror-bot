@@ -32,7 +32,7 @@ link or replied file
 - Android partition dumps with `-dump`, and maximum-compression archives with `/compress-*`.
 - Progress cards, cancel buttons, per-user job limits, size limits and timeouts.
 - Inline mode for direct links: `@YourBot /gf <link>` in any chat.
-- Access control: private chats are limited to `ALLOWED_USER_IDS`; groups work while one of those users is a member. Channels are ignored.
+- Access control: private chats are limited to `ALLOWED_USER_IDS`; groups are trusted while one of those users is a member (or sends the command), or while the bot itself is a group admin. Channels are ignored.
 
 Gofile share links resolve through Gofile's API with a temporary guest token, and folders are supported. Guest uploads need no account; `GOFILE_TOKEN` uses yours instead. Pixeldrain uploads use `PIXELDRAIN_API_KEY`, and the same key authenticates Pixeldrain downloads so a Pro or Prepaid account uses its own transfer quota. The bot does not bypass either service's server-side limits.
 
@@ -77,7 +77,7 @@ The Worker is a third mode: Telegram calls a Worker webhook, and the Worker disp
 ### How it works
 
 - Telegram sends `POST /telegram` with the `X-Telegram-Bot-Api-Secret-Token` header. Requests without the matching secret get a 403.
-- A Durable Object stores active jobs, deduplicates Telegram update IDs, and caches the "is an owner still in this group?" check.
+- A Durable Object stores active jobs, deduplicates Telegram update IDs, and caches the group trust check (allowed member present, or the bot is a group admin).
 - The Worker parses the same commands as the PC bot, encrypts the same Fernet payload, and calls the GitHub `workflow_dispatch` API with `return_run_details: true`.
 - The Actions worker edits the progress card and posts the final link. It still needs the `TELEGRAM_BOT_TOKEN` and `REMOTE_JOB_KEY` repository secrets.
 - A one-minute cron checks active runs. It posts the cancellation card after a cancel, and a failure card only if the progress card still exists, so a normal worker failure is not reported twice.
@@ -304,7 +304,7 @@ The image includes aria2, ffmpeg, megatools, payload-dumper-go, 7-Zip and the Py
 | Variable | Default | Description |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | none | BotFather token (required) |
-| `ALLOWED_USER_IDS` | empty | Comma-separated Telegram user IDs allowed to use the bot in private chats. Groups work while at least one of these IDs is a member. Empty means anyone can DM the bot and use any group. |
+| `ALLOWED_USER_IDS` | empty | Comma-separated Telegram user IDs allowed to use the bot in private chats. Groups are trusted while at least one of these IDs is a member or sends a command, or while the bot is a group admin. Empty means anyone can DM the bot and use any group. |
 | `GOFILE_TOKEN` | empty | Optional Gofile account token. Empty means guest uploads. |
 | `PIXELDRAIN_API_KEY` | empty | Pixeldrain API key. Required for `/px` and `/compress-px`; also authenticates Pixeldrain downloads. |
 | `TELEGRAM_API_ID` | empty | Optional Kurigram/MTProto API ID. With `TELEGRAM_API_HASH`, replied files download and `/tg` uploads up to 2 GB instead of the Bot API's 20 MB/50 MB limits. |
@@ -352,7 +352,7 @@ The image includes aria2, ffmpeg, megatools, payload-dumper-go, 7-Zip and the Py
 
 You can also send a link or magnet link directly. To mirror a file, GIF or `.torrent` already in the chat, reply to it with `/gf`, `/mirror`, `/px`, `/tg`, `/compress-gf`, `/compress-px` or `/compress-tg`. Attachments without one of those commands are ignored. Cloud bots can download replied attachments up to 20 MB; `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` raise that to 2 GB.
 
-In groups, use commands such as `/gf@YourBot <link>`. Plain links are ignored there so the bot does not answer every message. Private chats are owner-only; a group is enabled while at least one `ALLOWED_USER_IDS` member is in it.
+In groups, use commands such as `/gf@YourBot <link>`. Plain links are ignored there so the bot does not answer every message. Private chats are owner-only. A group is enabled while at least one `ALLOWED_USER_IDS` member is in it or sends the command, or while the bot is an admin there.
 
 ### Inline mode
 
@@ -469,7 +469,7 @@ Pixeldrain's free plan allows uploads up to 10 GB per file and roughly 6 GB of d
 
 ## Security and legal notes
 
-- Set `ALLOWED_USER_IDS`. In private chats the bot only answers those IDs. A group is enabled only while one of those IDs is a member, and every member can then use it, so only add it to groups you trust. Group members use your runner, bandwidth and upload accounts.
+- Set `ALLOWED_USER_IDS`. In private chats the bot only answers those IDs. In groups it answers while one of those IDs is a member or sends the command, or while the bot is a group admin; every member of an enabled group can then use it. Only add the bot to groups you trust, and think twice before making it an admin there. Group members use your runner, bandwidth and upload accounts.
 - The bot blocks localhost and private-network URLs to reduce SSRF risk, but do not expose it to untrusted users.
 - Never commit `.env` or tokens. GitHub Actions secrets are the right place.
 - Only mirror content you have the right to copy. Respect the terms of service of the source site, Gofile and Pixeldrain. yt-dlp, gallery-dl and megatools only access content the link already exposes; the bot does not bypass logins, paywalls, DRM or CAPTCHAs.

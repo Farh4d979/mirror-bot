@@ -47,9 +47,14 @@ class FakeMember:
 
 
 class FakeBot:
+    bot_id = 999
+
     def __init__(self, statuses: dict[int, str] | None = None) -> None:
         self.statuses = statuses or {}
         self.edits: list[dict] = []
+
+    async def get_me(self):
+        return SimpleNamespace(id=self.bot_id)
 
     async def get_chat_member(self, chat_id: int, user_id: int) -> FakeMember:
         return FakeMember(self.statuses.get(user_id, "left"))
@@ -330,9 +335,23 @@ def test_group_gate_allows_group_with_owner():
 def test_group_gate_blocks_group_without_owner():
     settings = Settings(telegram_token="token", allowed_user_ids=frozenset({1}))
     update = FakeUpdate(user_id=99, chat_type=ChatType.SUPERGROUP)
-    context = FakeContext(settings, [], FakeBot({1: "left"}))
+    context = FakeContext(settings, [], FakeBot({1: "left", 999: "member"}))
     with pytest.raises(ApplicationHandlerStop):
         asyncio.run(bot.gate_group_access(update, context))
+
+
+def test_group_gate_allows_group_where_bot_is_admin():
+    settings = Settings(telegram_token="token", allowed_user_ids=frozenset({1}))
+    update = FakeUpdate(user_id=99, chat_type=ChatType.SUPERGROUP)
+    context = FakeContext(settings, [], FakeBot({1: "left", 999: "administrator"}))
+    asyncio.run(bot.gate_group_access(update, context))
+
+
+def test_group_gate_allows_allowed_sender_without_membership_lookup():
+    settings = Settings(telegram_token="token", allowed_user_ids=frozenset({1}))
+    update = FakeUpdate(user_id=1, chat_type=ChatType.GROUP)
+    context = FakeContext(settings, [], FakeBot({1: "left", 999: "member"}))
+    asyncio.run(bot.gate_group_access(update, context))
 
 
 def test_group_gate_ignores_private_chats():
@@ -434,10 +453,10 @@ def test_gate_blocks_group_commands_before_handlers(monkeypatch, tmp_path):
     started = []
     app = _build_dispatcher(monkeypatch, tmp_path, started)
 
-    async def no_owner(context, chat_id, settings):
+    async def no_owner(context, chat_id, settings, sender_id=None):
         return False
 
-    monkeypatch.setattr(bot, "_group_has_owner", no_owner)
+    monkeypatch.setattr(bot, "_group_is_trusted", no_owner)
     _dispatch(app, _build_update(ChatType.GROUP, user_id=99))
     assert not started
 

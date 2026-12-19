@@ -78,13 +78,33 @@ def _authorized(update: Update, settings: Settings) -> bool:
     return not settings.allowed_user_ids or user.id in settings.allowed_user_ids
 
 
-async def _group_has_owner(
+async def _bot_user_id(context: ContextTypes.DEFAULT_TYPE) -> Optional[int]:
+    try:
+        me = await context.bot.get_me()
+        return int(me.id)
+    except Exception:
+        try:
+            return int(context.bot.id)
+        except Exception:
+            return None
+
+
+async def _group_is_trusted(
     context: ContextTypes.DEFAULT_TYPE,
     chat_id: int,
     settings: Settings,
+    sender_id: Optional[int] = None,
 ) -> bool:
-    """A group is trusted only while one of the allowed users is a member."""
+    """Trust a group with an allowed member, an allowed sender, or bot admin.
+
+    Admin status matters because Telegram stops filtering group messages for
+    admin bots, but membership alone is not a reliable signal there: the
+    allowlisted user may have left, be anonymous, or the membership lookup may
+    fail, which used to make the bot silently ignore the whole group.
+    """
     if not settings.allowed_user_ids:
+        return True
+    if sender_id is not None and sender_id in settings.allowed_user_ids:
         return True
 
     cache: dict[int, tuple[bool, float]] = context.application.bot_data.setdefault(
@@ -105,6 +125,16 @@ async def _group_has_owner(
             allowed = True
             break
 
+    if not allowed:
+        bot_id = await _bot_user_id(context)
+        if bot_id is not None:
+            try:
+                member = await context.bot.get_chat_member(chat_id, bot_id)
+                if getattr(member, "status", None) in {"creator", "administrator"}:
+                    allowed = True
+            except TelegramError:
+                pass
+
     cache[chat_id] = (allowed, now)
     return allowed
 
@@ -117,9 +147,12 @@ async def gate_group_access(
     if chat is None or getattr(chat, "type", None) not in GROUP_CHAT_TYPES:
         return
     settings: Settings = context.application.bot_data["settings"]
-    if await _group_has_owner(context, chat.id, settings):
+    sender_id = update.effective_user.id if update.effective_user else None
+    if await _group_is_trusted(context, chat.id, settings, sender_id):
         return
-    logger.info("Ignoring group %s: no allowed user is a member", chat.id)
+    logger.info(
+        "Ignoring group %s: no allowed member and the bot is not an admin", chat.id
+    )
     raise ApplicationHandlerStop
 
 

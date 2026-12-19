@@ -124,8 +124,14 @@ function isGroup(chatType: string): boolean {
 async function groupAllowed(
   deps: HandlerDeps,
   chatId: number,
+  senderId?: number,
 ): Promise<boolean> {
   if (deps.config.allowedUserIds.size === 0) return true;
+  // An allowlisted sender is in the group by definition. Telegram stops
+  // filtering group messages for admin bots, but the owner membership lookup
+  // can still come back empty or fail there, which used to silently ignore
+  // the whole group.
+  if (senderId !== undefined && deps.config.allowedUserIds.has(senderId)) return true;
 
   const now = nowSeconds(deps);
   const cached = await deps.store.getGroup(chatId);
@@ -143,6 +149,19 @@ async function groupAllowed(
       // Try the next configured owner.
     }
   }
+
+  if (!allowed) {
+    try {
+      const me = await deps.tg.getMe();
+      const botMember = await deps.tg.getChatMember(chatId, me.id);
+      if (botMember.status === "creator" || botMember.status === "administrator") {
+        allowed = true;
+      }
+    } catch {
+      // Membership checks are best-effort; leave the group untrusted.
+    }
+  }
+
   await deps.store.setGroup(chatId, allowed, now);
   return allowed;
 }
@@ -259,7 +278,7 @@ async function handleMessage(
   if (chat.type === "channel") return;
 
   if (isGroup(chat.type)) {
-    if (!(await groupAllowed(deps, chat.id))) return;
+    if (!(await groupAllowed(deps, chat.id, from.id))) return;
   } else if (chat.type === "private") {
     if (!privateAuthorized(deps, from.id)) {
       await deny(deps, message, from.id);
@@ -1299,7 +1318,7 @@ async function handleCallback(
 
   if (message) {
     if (isGroup(message.chat.type)) {
-      if (!(await groupAllowed(deps, message.chat.id))) {
+      if (!(await groupAllowed(deps, message.chat.id, from.id))) {
         await deps.tg.answerCallbackQuery(query.id, "This group is not authorized.", true);
         return;
       }

@@ -179,6 +179,7 @@ class FakeTelegram implements TelegramLike {
   }> = [];
   readonly answers: Array<{ id: string; text?: string; alert?: boolean }> = [];
   memberStatus = "member";
+  botMemberStatus = "member";
   nextMessageId = 100;
 
   async sendMessage(
@@ -228,8 +229,11 @@ class FakeTelegram implements TelegramLike {
     this.answers.push({ id, text, alert });
   }
 
-  async getChatMember(): Promise<{ status: string }> {
-    return { status: this.memberStatus };
+  async getChatMember(
+    _chatId: number,
+    userId: number,
+  ): Promise<{ status: string }> {
+    return { status: userId === 1 ? this.botMemberStatus : this.memberStatus };
   }
 
   async getMe(): Promise<{ id: number; username?: string }> {
@@ -573,12 +577,47 @@ describe("groups and permissions", () => {
   it("ignores a group where no allowed user is a member", async () => {
     const { deps, tg, gh } = makeDeps();
     tg.memberStatus = "left";
+    tg.botMemberStatus = "member";
+    await handleUpdate(
+      deps,
+      update(
+        message({
+          chat: groupChat,
+          from: { id: 99, first_name: "Other" },
+          text: "/gf@testbot https://example.com/a.bin",
+        }),
+      ),
+    );
+    expect(gh.dispatched).toHaveLength(0);
+    expect(tg.sent).toHaveLength(0);
+  });
+
+  it("accepts a group where the bot is an administrator", async () => {
+    const { deps, tg, gh } = makeDeps();
+    tg.memberStatus = "left";
+    tg.botMemberStatus = "administrator";
+    await handleUpdate(
+      deps,
+      update(
+        message({
+          chat: groupChat,
+          from: { id: 99, first_name: "Other" },
+          text: "/gf@testbot https://example.com/a.bin",
+        }),
+      ),
+    );
+    expect(gh.dispatched).toHaveLength(1);
+  });
+
+  it("accepts a group command from an allowed sender", async () => {
+    const { deps, tg, gh } = makeDeps();
+    tg.memberStatus = "left";
+    tg.botMemberStatus = "member";
     await handleUpdate(
       deps,
       update(message({ chat: groupChat, text: "/gf@testbot https://example.com/a.bin" })),
     );
-    expect(gh.dispatched).toHaveLength(0);
-    expect(tg.sent).toHaveLength(0);
+    expect(gh.dispatched).toHaveLength(1);
   });
 
   it("accepts a group command addressed to this bot", async () => {
