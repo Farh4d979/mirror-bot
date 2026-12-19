@@ -549,7 +549,7 @@ Dockerfile                 aria2 + ffmpeg + bot (x86_64 and ARM64)
 
 ## License
 
-Copyright (C) 2026 Farhad.
+Copyright (C) 2026 Farh4d979.
 
 This project is licensed under the **GNU Affero General Public License v3.0**. See [LICENSE](LICENSE) for the full text.
 
