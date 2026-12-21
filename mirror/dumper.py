@@ -134,6 +134,10 @@ class ExtractionResult:
     missing: list[str] = field(default_factory=list)
     available: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=list)
+    # Requested names that exist in the download but could not be extracted
+    # (for example, changed partitions in an incremental OTA payload, which
+    # need the previous build's images). A subset of ``missing``.
+    failed: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -230,6 +234,7 @@ def extract_partitions(
     available: list[str] = []
     sources: list[str] = []
     found: list[str] = []
+    failed: list[str] = []
     missing = list(requested)
     outputs: list[Path] = []
 
@@ -321,7 +326,29 @@ def extract_partitions(
                     except DumpError as exc:
                         logger.warning("Payload extraction failed: %s", exc)
                         payload_error = str(exc)
-                        continue
+                        # A batch failure often means only some partitions need
+                        # source images (incremental OTA). Retry one by one so
+                        # the full partitions still extract, and remember which
+                        # requested names exist but could not be rebuilt.
+                        for actual in actuals:
+                            destination = output_dir / f"{actual}.img"
+                            if destination.exists() and destination.stat().st_size > 0:
+                                continue
+                            try:
+                                _extract_payload(
+                                    binary,
+                                    local_path,
+                                    [actual],
+                                    parts,
+                                    output_dir,
+                                    cancel=cancel,
+                                    progress=progress,
+                                )
+                            except DumpError as single_exc:
+                                payload_error = str(single_exc)
+                                for req, act in matches.items():
+                                    if act == actual and req in missing:
+                                        _append_unique(failed, req)
 
                     for request, actual in matches.items():
                         destination = output_dir / f"{actual}.img"
@@ -360,9 +387,9 @@ def extract_partitions(
                         reader.close()
                     continue
 
+                matches: dict[str, str] = {}
                 try:
                     available.extend(super_parts)
-                    matches: dict[str, str] = {}
                     for request in missing:
                         actual = _pick_partition(request, super_parts)
                         if actual:
@@ -398,6 +425,9 @@ def extract_partitions(
                 except DumpError as exc:
                     logger.warning("Could not extract from the split super image: %s", exc)
                     super_error = str(exc)
+                    for request in matches:
+                        if request in missing:
+                            _append_unique(failed, request)
                 finally:
                     if reader is not None:
                         reader.close()
@@ -460,6 +490,8 @@ def extract_partitions(
                     except DumpError as exc:
                         logger.warning("Could not extract %s: %s", actual, exc)
                         super_error = str(exc)
+                        if request in missing:
+                            _append_unique(failed, request)
                         continue
                     if destination.exists() and destination.stat().st_size > 0:
                         _append_unique(outputs, destination)
@@ -472,8 +504,11 @@ def extract_partitions(
                     temporary.unlink(missing_ok=True)
 
     available = sorted(set(available))
+    failed = [name for name in requested if name in set(failed)]
     if not outputs:
-        raise DumpError(_missing_message(requested, available, payload_error, super_error))
+        raise DumpError(
+            _missing_message(requested, available, payload_error, super_error, failed)
+        )
 
     progress(100.0, f"Extracted {len(outputs)} partition image(s).")
     return ExtractionResult(
@@ -482,6 +517,7 @@ def extract_partitions(
         missing=[name for name in requested if name not in found],
         available=available,
         sources=sorted(set(sources)),
+        failed=failed,
     )
 
 
@@ -2231,9 +2267,17 @@ def _missing_message(
     available: Sequence[str],
     payload_error: str,
     super_error: str,
+    failed: Sequence[str] = (),
 ) -> str:
     names = ", ".join(requested)
-    lines = [f"None of the requested partitions were found: {names}."]
+    failed_names = [name for name in requested if name in set(failed)]
+    absent = [name for name in requested if name not in set(failed)]
+    if failed_names:
+        lines = [f"Found but could not extract: {', '.join(failed_names)}."]
+        if absent:
+            lines.append(f"Not present in this download: {', '.join(absent)}.")
+    else:
+        lines = [f"None of the requested partitions were found: {names}."]
     if available:
         lines.append(
             f"Available partitions ({len(available)}): "
@@ -2251,4 +2295,11 @@ def _missing_message(
         lines.append(f"Payload error: {payload_error[:300]}")
     if super_error:
         lines.append(f"super.img error: {super_error[:300]}")
+    errors = f"{payload_error} {super_error}".lower()
+    if "delta" in errors or "source images are required" in errors or "incremental" in errors:
+        lines.append(
+            "This payload is an incremental (delta) OTA. Changed partitions "
+            "need the previous build's images, so they cannot be rebuilt from "
+            "this file alone. Use the full OTA for this build instead."
+        )
     return "\n".join(lines)

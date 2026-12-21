@@ -244,6 +244,41 @@ def test_render_dump_job_lists_each_partition_and_missing():
     assert "Took 30s" in text
 
 
+def test_render_dump_job_reports_unextractable_separately_from_missing():
+    job = new_job(
+        user_id=1,
+        chat_id=2,
+        source="https://example.com/ota.zip",
+        host="gofile",
+        user_name="Farhad",
+        dump_partitions=("boot", "my_product", "system"),
+    )
+    result = UploadResult(
+        url="https://gofile.io/d/boot",
+        host="Gofile",
+        file_name="boot.img",
+        size=1024,
+    )
+    job.update(
+        status="done",
+        stage="done",
+        percent=100.0,
+        results=(result,),
+        result=result,
+        missing_partitions=("system",),
+        unextractable_partitions=("my_product",),
+        file_name="boot.img",
+        file_size=1024,
+        started_at=100.0,
+        finished_at=130.0,
+    )
+    text = render_final(job)
+    assert "Could not extract" in text
+    assert "my_product" in text
+    assert "Not found" in text
+    assert "system" in text
+
+
 def test_render_extracting_stage():
     job = new_job(
         user_id=1,

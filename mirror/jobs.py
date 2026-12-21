@@ -58,6 +58,7 @@ class Job:
     extras: int = 0
     dump_partitions: tuple[str, ...] = ()
     missing_partitions: tuple[str, ...] = ()
+    unextractable_partitions: tuple[str, ...] = ()
     compress: bool = False
     archive_sha256: Optional[str] = None
     results: tuple[UploadResult, ...] = ()
@@ -95,6 +96,7 @@ class Job:
                 "extras": self.extras,
                 "dump_partitions": self.dump_partitions,
                 "missing_partitions": self.missing_partitions,
+                "unextractable_partitions": self.unextractable_partitions,
                 "compress": self.compress,
                 "archive_sha256": self.archive_sha256,
                 "results": self.results,
@@ -279,7 +281,13 @@ class JobManager:
                     ),
                     cancel=job.cancel,
                 )
-                job.update(missing_partitions=tuple(dumped.missing))
+                failed = tuple(dumped.failed)
+                job.update(
+                    missing_partitions=tuple(
+                        name for name in dumped.missing if name not in failed
+                    ),
+                    unextractable_partitions=failed,
+                )
                 if not dumped.files:
                     raise DownloadError("No partition images were extracted.")
                 upload_files = list(dumped.files)

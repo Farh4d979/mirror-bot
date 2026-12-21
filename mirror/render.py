@@ -92,6 +92,11 @@ def render_final(job: Job) -> str:
             if duration:
                 lines.append(f"⏱ Took {duration}")
             lines.append(_launcher_html(snap))
+            if snap.get("unextractable_partitions"):
+                failed = ", ".join(snap["unextractable_partitions"])
+                lines.append(
+                    f"⚠️ <b>Could not extract:</b> <code>{html.escape(failed)}</code>"
+                )
             if snap["missing_partitions"]:
                 missing = ", ".join(snap["missing_partitions"])
                 lines.append(f"⚠️ <b>Not found:</b> <code>{html.escape(missing)}</code>")

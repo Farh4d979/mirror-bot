@@ -604,6 +604,88 @@ def test_payload_missing_partition_reports_available(tmp_path, monkeypatch):
     assert "boot" in str(excinfo.value)
 
 
+DELTA_ERROR = (
+    "payload-dumper-go failed (exit code 1): Error: payload: this is a delta "
+    "(incremental) payload; source images are required for: my_product"
+)
+
+
+def test_payload_delta_partition_is_reported_as_unextractable(tmp_path, monkeypatch):
+    root = tmp_path / "files"
+    root.mkdir()
+    with zipfile.ZipFile(root / "ota.zip", "w") as archive:
+        archive.writestr("payload.bin", b"CrAU" + b"\0" * 100)
+
+    monkeypatch.setattr(dumper, "_find_payload_dumper", lambda settings: "payload-dumper-go")
+    monkeypatch.setattr(
+        dumper,
+        "_payload_partitions",
+        lambda binary, input_path, *, cancel, progress: {
+            "boot": 4096,
+            "my_product": 8192,
+        },
+    )
+
+    def fake_extract(binary, input_path, partitions, sizes, output_dir, *, cancel, progress):
+        if "my_product" in partitions:
+            raise DumpError(DELTA_ERROR)
+        for name in partitions:
+            (output_dir / f"{name}.img").write_bytes(name.encode() * 10)
+
+    monkeypatch.setattr(dumper, "_extract_payload", fake_extract)
+
+    result = dumper.extract_partitions(
+        root,
+        ["my_product", "boot"],
+        tmp_path / "out",
+        settings=make_settings(tmp_path),
+        progress=lambda percent, detail: None,
+        cancel=CancelToken(),
+    )
+
+    assert [path.name for path in result.files] == ["boot.img"]
+    assert result.found == ["boot"]
+    assert result.missing == ["my_product"]
+    assert result.failed == ["my_product"]
+    assert "my_product" in result.available
+
+
+def test_payload_only_delta_partition_message_is_honest(tmp_path, monkeypatch):
+    root = tmp_path / "files"
+    root.mkdir()
+    with zipfile.ZipFile(root / "ota.zip", "w") as archive:
+        archive.writestr("payload.bin", b"CrAU" + b"\0" * 100)
+
+    monkeypatch.setattr(dumper, "_find_payload_dumper", lambda settings: "payload-dumper-go")
+    monkeypatch.setattr(
+        dumper,
+        "_payload_partitions",
+        lambda binary, input_path, *, cancel, progress: {"my_product": 8192},
+    )
+
+    def fake_extract(binary, input_path, partitions, sizes, output_dir, *, cancel, progress):
+        raise DumpError(DELTA_ERROR)
+
+    monkeypatch.setattr(dumper, "_extract_payload", fake_extract)
+
+    with pytest.raises(DumpError) as excinfo:
+        dumper.extract_partitions(
+            root,
+            ["my_product"],
+            tmp_path / "out",
+            settings=make_settings(tmp_path),
+            progress=lambda percent, detail: None,
+            cancel=CancelToken(),
+        )
+
+    message = str(excinfo.value)
+    assert "Found but could not extract: my_product" in message
+    assert "incremental (delta) OTA" in message
+    assert "full OTA" in message
+    assert "None of the requested partitions were found" not in message
+    assert "my_product" in message
+
+
 def test_process_output_is_not_capped_for_long_partition_lists():
     script = (
         "for index in range(65):\n"
